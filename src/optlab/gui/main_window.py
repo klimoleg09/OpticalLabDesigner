@@ -111,7 +111,8 @@ class MainWindow(QMainWindow):
         self.minimap.setParent(self.view)
         self.minimap.setStyleSheet("border: 1px solid #888;")
         self.view.cursorMoved.connect(self.on_cursor_moved)
-        self.view.zoomChanged.connect(lambda s: self.zoom_label.setText(f"{s * 100 / 3.78:.0f} %"))
+        # 100 % = true size on a 96-dpi screen (1 mm = 3.78 px)
+        self.view.zoomChanged.connect(lambda s: self.zoom_label.setText(f"zoom {s * 100 / 3.78:.3g} % of true size"))
 
         self.sim_timer = QTimer(self)
         self.sim_timer.setSingleShot(True)
@@ -465,8 +466,16 @@ class MainWindow(QMainWindow):
                 pal.setColor(role, QColor(col))
             pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#6c7278"))
             pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#6c7278"))
-        else:
-            pal = app.style().standardPalette()
+        else:  # explicit light palette (the Fusion default follows the system colour scheme)
+            c = {QPalette.Window: "#f0f1f3", QPalette.WindowText: "#1d2329", QPalette.Base: "#ffffff",
+                 QPalette.AlternateBase: "#f5f6f8", QPalette.ToolTipBase: "#ffffe8", QPalette.ToolTipText: "#1d2329",
+                 QPalette.Text: "#1d2329", QPalette.Button: "#e9ebee", QPalette.ButtonText: "#1d2329",
+                 QPalette.BrightText: "#c0392b", QPalette.Highlight: "#2e86de", QPalette.HighlightedText: "#ffffff",
+                 QPalette.PlaceholderText: "#8a9299", QPalette.Link: "#2471a3"}
+            for role, col in c.items():
+                pal.setColor(role, QColor(col))
+            pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#9aa0a6"))
+            pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#9aa0a6"))
         app.setPalette(pal)
         self.lab.update()
         self.library.refresh_icons()
@@ -584,6 +593,7 @@ class MainWindow(QMainWindow):
     def refresh_labels(self, ids=None):
         sc = self.scene_model
         hidden = self.layer_hidden("text")
+        light_text = self.dark or (sc.table.enabled and sc.table.style in ("optical_table", "dark"))
         for cid in (ids if ids is not None else list(sc.components)):
             c = sc.components.get(cid)
             if c is None:
@@ -594,7 +604,7 @@ class MainWindow(QMainWindow):
                 self.labels[cid] = lab
                 self.lab.addItem(lab)
             lab.setText(self.label_text(c))
-            lab.setBrush(QColor("#e6e9ec") if self.dark else QColor("#1d2329"))
+            lab.setBrush(QColor("#eef1f4") if light_text else QColor("#1d2329"))
             br = lab.boundingRect()
             p = to_scene(c.x + c.label_offset[0], c.y + c.label_offset[1])
             lab.setPos(p.x() - br.width() / 2, p.y())
@@ -1444,9 +1454,9 @@ class MainWindow(QMainWindow):
             r = QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
         else:
             r = QRectF(QPointF(b[0] * MM, -b[3] * MM), QPointF(b[2] * MM, -b[1] * MM))
-            if self.result is not None:
+            if self.result is not None:  # beams between components (not rays escaping to infinity)
                 for s in self.result.trace.segments:
-                    if s.chief and s.length < 5:
+                    if s.chief and s.end_comp is not None:
                         r = r.united(QRectF(to_scene(*s.p0), to_scene(*s.p1)).normalized())
         r = r.adjusted(-0.06 * r.width() - 20, -0.06 * r.height() - 20, 0.06 * r.width() + 20, 0.06 * r.height() + 20)
         self.view.fitInView(r, Qt.KeepAspectRatio)

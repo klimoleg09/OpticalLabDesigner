@@ -278,7 +278,7 @@ class PropertiesPanel(QScrollArea):
         t = self.win.scene_model.table
         if getattr(t, key) == val:
             return
-        self.win.mutate("Table settings", lambda: setattr(t, key, val), ids=[])
+        self.win.mutate("Table settings", lambda: setattr(t, key, val))
         self.win.lab.update()
 
     def refresh(self):

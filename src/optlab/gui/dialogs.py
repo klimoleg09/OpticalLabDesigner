@@ -571,7 +571,7 @@ class TableDialog(QDialog):
             t.background = self.colors["background"]
             sc.snap.tolerance_px = self.tol.value()
             sc.snap.angle_step = self.angle_step.value()
-        self.win.mutate("Table settings", fn, ids=[])
+        self.win.mutate("Table settings", fn)
         self.nudge._commit()
         self.win.nudge_step = float(self.nudge._value)
         self.win.view.zoom_sensitivity = 1.0015 ** self.zoom_sens.value()

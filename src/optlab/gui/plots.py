@@ -73,6 +73,7 @@ class PlotPanel(QWidget):
         lay.addLayout(row2)
         self.fig = Figure(figsize=(6, 2.6), dpi=100, layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
+        self.canvas.setMinimumHeight(220)
         self.ax = self.fig.add_subplot(111)
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
         lay.addWidget(self.toolbar)
@@ -186,6 +187,14 @@ class PlotPanel(QWidget):
                 ax.axvline(s0 / k, color="gray", lw=0.6, alpha=0.6)
                 ax.text(s0 / k, 1.0, " " + name, rotation=90, va="top", ha="left", fontsize=7, color=fg,
                         transform=ax.get_xaxis_transform())
+        if path[-1].end_comp is None and len(path) > 1:
+            # the last segment escapes to "infinity": show only a sensible part of it
+            s_last = path[-1].cum_geom
+            ax.set_xlim(0, (s_last + max(0.15, 0.3 * s_last)) / k)
+            if qty in ("w", "d"):
+                vis = ps.s <= s_last + max(0.15, 0.3 * s_last)
+                top = np.nanmax(np.concatenate([ps.wt[vis], ps.ws[vis]])) * (2.0 if qty == "d" else 1.0) / yk
+                ax.set_ylim(0, 1.1 * top)
         ax.set_xlabel(f"geometric path from source [{lab}]")
         ax.grid(True, alpha=0.25)
         ax.legend(loc="best", fontsize=8)
