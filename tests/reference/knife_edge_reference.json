@@ -1,0 +1,178 @@
+{
+ "source": "C:\\Users\\olegs_laptop\\Desktop\\Physik\\Bachelor\\Gauss_beam\\knife_edge_multi_radius_F5_package\\knife_edge_multi_radius_F5_package\\knife_edge_vs_simulation_results",
+ "created": "2026-12-12T19:49:27",
+ "note": "Values written by the package's own run of knife_edge_vs_simulation_full_system_F5.py; used to check that the adapter reproduces the package results.",
+ "sha256": {
+  "knife_edge_results.csv": "1d820e696c49d626978012c60ad65db4c47def0524404e76d5e66f32666bc25c",
+  "mean_all_radii_by_z.csv": "2b6ad3cf7a18e8b7ab9262011eed37ea98bb719688eaaf6d09fe670099444e14"
+ },
+ "per_file": [
+  {
+   "file": "w_0_0.npz",
+   "family": "r1",
+   "z_mm": 0.0,
+   "r_mm": 27.850000000000005,
+   "w_um": 283.592426515855,
+   "w_err_um_stat": 1.2925487062139642,
+   "w_err_um_total": 1.6876462779349024
+  },
+  {
+   "file": "w_5_0.npz",
+   "family": "r1",
+   "z_mm": 5.0,
+   "r_mm": 27.850000000000005,
+   "w_um": 313.76210359286364,
+   "w_err_um_stat": 1.7626368666046028,
+   "w_err_um_total": 2.1326532467864596
+  },
+  {
+   "file": "w_9_0.npz",
+   "family": "r1",
+   "z_mm": 9.0,
+   "r_mm": 27.850000000000005,
+   "w_um": 290.6865255200641,
+   "w_err_um_stat": 1.1691812053329822,
+   "w_err_um_total": 1.6137218783034362
+  },
+  {
+   "file": "w_13_0.npz",
+   "family": "r1",
+   "z_mm": 13.0,
+   "r_mm": 27.850000000000005,
+   "w_um": 309.459005593377,
+   "w_err_um_stat": 1.3654466050146283,
+   "w_err_um_total": 1.807346841720226
+  },
+  {
+   "file": "w_15_0.npz",
+   "family": "r1",
+   "z_mm": 15.0,
+   "r_mm": 27.850000000000005,
+   "w_um": 302.1880828262314,
+   "w_err_um_stat": 0.9925192104166725,
+   "w_err_um_total": 1.5238248516898765
+  },
+  {
+   "file": "r2_0_0.npz",
+   "family": "r2",
+   "z_mm": 0.0,
+   "r_mm": 24.675000000000004,
+   "w_um": 297.3692405769102,
+   "w_err_um_stat": 0.9329132330119528,
+   "w_err_um_total": 1.5171011459518298
+  },
+  {
+   "file": "r2_5_0.npz",
+   "family": "r2",
+   "z_mm": 5.0,
+   "r_mm": 24.675000000000004,
+   "w_um": 313.6417454669309,
+   "w_err_um_stat": 1.883008990224455,
+   "w_err_um_total": 2.2666980363607703
+  },
+  {
+   "file": "r2_9_0.npz",
+   "family": "r2",
+   "z_mm": 9.0,
+   "r_mm": 24.675000000000004,
+   "w_um": 299.42274511188396,
+   "w_err_um_stat": 0.9493042860959867,
+   "w_err_um_total": 1.5337154641033033
+  },
+  {
+   "file": "r2_13_0.npz",
+   "family": "r2",
+   "z_mm": 13.0,
+   "r_mm": 24.675000000000004,
+   "w_um": 294.9691858082502,
+   "w_err_um_stat": 0.8719156716564034,
+   "w_err_um_total": 1.4725812496828892
+  },
+  {
+   "file": "r2_15_0.npz",
+   "family": "r2",
+   "z_mm": 15.0,
+   "r_mm": 24.675000000000004,
+   "w_um": 318.46342082446625,
+   "w_err_um_stat": 1.3994272737643725,
+   "w_err_um_total": 1.8973466809498698
+  },
+  {
+   "file": "r3_0_0.npz",
+   "family": "r3",
+   "z_mm": 0.0,
+   "r_mm": 32.675000000000004,
+   "w_um": 310.4072315001921,
+   "w_err_um_stat": 1.2344363427198644,
+   "w_err_um_total": 1.669082764759915
+  },
+  {
+   "file": "r3_5_0.npz",
+   "family": "r3",
+   "z_mm": 5.0,
+   "r_mm": 32.675000000000004,
+   "w_um": 318.7311064617709,
+   "w_err_um_stat": 1.5487238917408879,
+   "w_err_um_total": 1.931098431671094
+  },
+  {
+   "file": "r3_9_0.npz",
+   "family": "r3",
+   "z_mm": 9.0,
+   "r_mm": 32.675000000000004,
+   "w_um": 315.87538725820446,
+   "w_err_um_stat": 1.9818221987493359,
+   "w_err_um_total": 2.2878981974278956
+  },
+  {
+   "file": "r3_13_0.npz",
+   "family": "r3",
+   "z_mm": 13.0,
+   "r_mm": 32.675000000000004,
+   "w_um": 308.1239279857809,
+   "w_err_um_stat": 1.8323898303302857,
+   "w_err_um_total": 2.14503118494041
+  },
+  {
+   "file": "r3_15_0.npz",
+   "family": "r3",
+   "z_mm": 15.0,
+   "r_mm": 32.675000000000004,
+   "w_um": 290.1050757387927,
+   "w_err_um_stat": 1.7500869565346338,
+   "w_err_um_total": 2.040863694565229
+  }
+ ],
+ "combined": [
+  {
+   "z_mm": 0.0,
+   "w_mean_um": 297.2320576615917,
+   "w_mean_err_um": 7.74174678586637,
+   "n": 3.0
+  },
+  {
+   "z_mm": 5.0,
+   "w_mean_um": 315.6796919216328,
+   "w_mean_err_um": 1.6767539892019705,
+   "n": 3.0
+  },
+  {
+   "z_mm": 9.0,
+   "w_mean_um": 299.2111140798011,
+   "w_mean_err_um": 7.384253975763904,
+   "n": 3.0
+  },
+  {
+   "z_mm": 13.0,
+   "w_mean_um": 302.3779949625969,
+   "w_mean_err_um": 4.623518089201137,
+   "n": 3.0
+  },
+  {
+   "z_mm": 15.0,
+   "w_mean_um": 303.89602084103035,
+   "w_mean_err_um": 8.216113650186394,
+   "n": 3.0
+  }
+ ]
+}

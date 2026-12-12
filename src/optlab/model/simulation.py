@@ -1,0 +1,351 @@
+"""Scene-level simulation: build physics elements from the scene, trace rays,
+propagate Gaussian beams, analyse resonators and mode matching.
+
+Everything here is Qt-free and works on a ``Scene`` (or a modified copy of it,
+which is how the optimiser and tolerance analysis evaluate candidates).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..physics import abcd
+from ..physics.gaussian import BeamState, R_of, w_of
+from ..physics.geometry import dot, dist, sub
+from ..physics.overlap import mismatch_report, overlap_1d
+from ..physics.raytrace import GaussianResult, Segment, TraceResult, TraceSettings, Tracer, propagate_gaussian
+from ..physics.resonator import Element as RElement
+from ..physics.resonator import Resonator, UnstableResonatorError, linear_cavity, ring_cavity
+from . import components as C  # noqa: F401  (registers component types)
+from .component import Component
+from .scene import Scene
+
+
+@dataclass
+class SimResult:
+    trace: TraceResult
+    gaussian: GaussianResult | None
+    sources: list
+    elements: list
+    build_warnings: list[str] = field(default_factory=list)
+    cavities: dict[str, dict] = field(default_factory=dict)       # cavity id -> summary
+    mode_matching: dict[str, dict] = field(default_factory=dict)  # cavity id -> report (first matching source)
+    fiber_coupling: dict[str, dict] = field(default_factory=dict)
+    detectors: dict[str, list[dict]] = field(default_factory=dict)
+    overlays: dict[str, dict] = field(default_factory=dict)
+
+    @property
+    def warnings(self) -> list[str]:
+        w = list(self.build_warnings) + list(self.trace.warnings)
+        if self.gaussian:
+            w += self.gaussian.warnings
+        for cid, cav in self.cavities.items():
+            if cav.get("error"):
+                w.append(f"{cav.get('name', cid)}: {cav['error']}")
+        seen = set()
+        out = []
+        for x in w:
+            if x not in seen:
+                seen.add(x)
+                out.append(x)
+        return out
+
+
+def build(scene: Scene) -> tuple[list, list, list[str], dict]:
+    elements, sources, warnings, overlays = [], [], [], {}
+    for c in scene.simulated_components():
+        ct = c.ctype
+        if ct.builder is None:
+            continue
+        try:
+            out = ct.builder(c)
+        except Exception as exc:  # invalid parameters must not crash the editor
+            warnings.append(f"{c.name}: cannot build optical model ({exc}).")
+            continue
+        elements += out.elements
+        sources += out.sources
+        warnings += out.warnings
+        if out.overlay:
+            overlays[c.id] = out.overlay
+    return elements, sources, warnings, overlays
+
+
+def escape_length(scene: Scene) -> float:
+    b = scene.bounds()
+    if b is None:
+        return 1.0
+    return max(0.3, 1.5 * math.hypot(b[2] - b[0], b[3] - b[1]) + 0.2)
+
+
+def simulate(scene: Scene, gaussian: bool | None = None, aux: bool | None = None) -> SimResult:
+    elements, sources, warnings, overlays = build(scene)
+    st = TraceSettings(max_interactions=scene.sim.max_interactions, max_segments=scene.sim.max_segments,
+                       min_relative_power=scene.sim.min_relative_power, escape_length=escape_length(scene),
+                       trace_aux=scene.sim.multi_ray if aux is None else aux)
+    trace = Tracer(elements, st).trace(sources)
+    do_g = scene.sim.gaussian if gaussian is None else gaussian
+    gres = propagate_gaussian(trace, sources) if do_g else None
+    res = SimResult(trace, gres, sources, elements, warnings, overlays=overlays)
+    analyse_cavities(scene, res)
+    analyse_fibers(res)
+    analyse_detectors(res)
+    return res
+
+
+# ---------------------------------------------------------------------------
+# resonators
+# ---------------------------------------------------------------------------
+
+def cavity_resonator(c: Component, wavelength: float | None = None) -> Resonator:
+    wl = float(wavelength if wavelength is not None else c.p("design_wavelength", 1064e-9))
+    if c.type_id in ("fabry_perot", "linear_cavity"):
+        return linear_cavity(float(c.p("length")), float(c.p("R1")), float(c.p("R2")), wl, float(c.p("n_intra", 1.0)),
+                             float(c.p("refl1")), float(c.p("refl2")), float(c.p("extra_loss", 0.0)), c.name)
+    if c.type_id in ("ring_cavity", "bowtie_cavity"):
+        pts = C.ring_geometry(c)
+        Rs = C.ring_curvatures(c)
+        refl = C.ring_reflectivities(c)
+        n = len(pts)
+        lengths, radii, aoi, rr = [], [], [], []
+        for i in range(n):
+            p0, p1, p2 = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+            lengths.append(dist(p0, p1))
+            d_in = _u(sub(p1, p0))
+            d_out = _u(sub(p2, p1))
+            aoi.append(0.5 * math.acos(max(-1.0, min(1.0, -dot(d_in, d_out)))))
+            radii.append(Rs[(i + 1) % n])
+            rr.append(refl[(i + 1) % n])
+        return ring_cavity(lengths, radii, aoi, wl, rr, float(c.p("extra_loss", 0.0)), c.name)
+    raise ValueError(f"{c.type_id} is not a cavity")
+
+
+def _u(v):
+    n = math.hypot(*v)
+    return (v[0] / n, v[1] / n)
+
+
+def input_substrate_matrices(c: Component) -> tuple[np.ndarray, np.ndarray, str]:
+    """Matrices from the HR plane (as reached in free space by the traced beam)
+    through the real substrate into the cavity, for the linear cavity input mirror.
+
+    The traced chief ray treats mirrors as thin, so the incoming q is evaluated
+    at the HR surface as if the substrate were air.  Correction: step back the
+    substrate thickness in air, propagate it in glass, then refract at the
+    curved HR surface (glass -> cavity medium)::
+
+        M = interface(n_sub -> n_cav, R1) . P(t/n_sub) . P(-t)
+    """
+    if c.type_id not in ("fabry_perot", "linear_cavity") or not bool(c.p("substrate_lens", True)):
+        return np.eye(2), np.eye(2), "input substrate neglected"
+    nsub = float(c.p("n_sub", 1.45))
+    t = float(c.p("t_sub", 6.35e-3))
+    ncav = float(c.p("n_intra", 1.0))
+    R1 = float(c.p("R1"))
+    M = abcd.chain(abcd.free_space(-t, 1.0), abcd.free_space(t, nsub), abcd.interface(nsub, ncav, R1, 0.0, "t"))
+    f_eff = -R1 / (nsub - 1.0) if not math.isinf(R1) else math.inf
+    return M, M.copy(), (f"input substrate included: n = {nsub:.4f}, t = {t * 1e3:.2f} mm, "
+                         f"curved HR surface acts as lens f ≈ {f_eff * 1e3:.1f} mm")
+
+
+def analyse_cavities(scene: Scene, res: SimResult) -> None:
+    cav_comps = [c for c in scene.simulated_components() if c.ctype.is_cavity]
+    if not cav_comps:
+        return
+    # find incoming chief segments hitting each cavity input coupler from outside
+    incoming: dict[str, list[Segment]] = {}
+    for seg in res.trace.segments:
+        if not seg.chief or seg.end_element is None:
+            continue
+        el = seg.end_element
+        if getattr(el, "role", "") == "cavity_in" and el.cavity_id and seg.end_event in ("split", "transmit", "reflect"):
+            from_front = seg.end_info.get("from_front", True)
+            if not from_front:
+                incoming.setdefault(el.cavity_id, []).append(seg)
+    for c in cav_comps:
+        segs = incoming.get(c.id, [])
+        wl = segs[0].wavelength if segs else float(c.p("design_wavelength", 1064e-9))
+        entry: dict = {"name": c.name, "wavelength": wl, "beam_hits": len(segs)}
+        try:
+            reso = cavity_resonator(c, wl)
+            entry["summary"] = reso.summary()
+            entry["stable"] = reso.is_stable()
+            if not entry["stable"]:
+                entry["error"] = "resonator is unstable (no Gaussian eigenmode)"
+            entry["resonator"] = reso
+        except (ValueError, UnstableResonatorError) as exc:
+            entry["error"] = str(exc)
+            entry["stable"] = False
+        res.cavities[c.id] = entry
+        if not segs or not entry.get("stable") or res.gaussian is None:
+            continue
+        seg = segs[0]
+        gs = res.gaussian.end_state(seg)
+        if gs is None:
+            continue
+        Mt, Ms, sub_note = input_substrate_matrices(c)
+        n_cav = float(c.p("n_intra", 1.0)) if c.type_id in ("fabry_perot", "linear_cavity") else 1.0
+        g_in = gs.transformed(Mt, Ms, n_cav)
+        qt_cav = reso.eigen_qh("t")
+        qs_cav = reso.eigen_qh("s")
+        # misalignment: lateral offset of the chief ray at the input mirror and angle to the cavity axis
+        ax = c.axis
+        dtheta = math.asin(max(-1.0, min(1.0, ax[0] * seg.d[1] - ax[1] * seg.d[0])))  # signed angle axis -> ray
+        rel = sub(seg.p1, c.pos)
+        dx = ax[0] * rel[1] - ax[1] * rel[0]   # perpendicular offset of the hit point from the cavity axis
+        # angle inside the cavity medium (Snell, small angle)
+        rep = mismatch_report(g_in.qt, g_in.qs, qt_cav, qs_cav, wl, n_cav, gs.M2t, gs.M2s, dx=dx,
+                              dtheta=dtheta / n_cav)
+        rep["source"] = seg.source_id
+        rep["segment"] = seg.id
+        rep["assumptions"] = [
+            "Spatial overlap of ideal coherent TEM00 fields at the input-mirror HR plane (cavity side).",
+            sub_note,
+            "Tangential = table plane, sagittal = vertical; principal axes assumed aligned (simple astigmatism).",
+            "Misalignment included only in the table plane (offset + tilt of the traced chief ray).",
+            "Not included: mirror transmission/impedance matching, resonant build-up, polarisation, higher-order source modes.",
+        ]
+        if rep.get("M2_warning"):
+            rep["assumptions"].append("Source M² ≠ 1: overlap computed for a TEM00 field with the real radius and "
+                                      "curvature (upper estimate; real fundamental-mode coupling is lower).")
+        rep["q_in_t"], rep["q_in_s"] = g_in.qt, g_in.qs
+        rep["q_cav_t"], rep["q_cav_s"] = qt_cav, qs_cav
+        rep["n"] = n_cav
+        res.mode_matching[c.id] = rep
+
+
+def analyse_fibers(res: SimResult) -> None:
+    if res.gaussian is None:
+        return
+    for seg in res.trace.segments:
+        el = seg.end_element
+        if not seg.chief or el is None or getattr(el, "role", "") != "fiber":
+            continue
+        gs = res.gaussian.end_state(seg)
+        if gs is None:
+            continue
+        wf = 0.5 * el.mfd
+        qf = complex(0.0, math.pi * wf * wf / gs.wavelength)
+        eta = overlap_1d(gs.qt, qf, gs.wavelength, dx=seg.end_h) * overlap_1d(gs.qs, qf, gs.wavelength)
+        res.fiber_coupling.setdefault(el.comp_id, {})[seg.source_id] = {
+            "eta": eta, "w_t": gs.wt, "w_s": gs.ws, "w_fiber": wf, "offset": seg.end_h,
+            "note": "Gaussian overlap with a flat-phase fibre mode; angle mismatch not included."}
+
+
+def analyse_detectors(res: SimResult) -> None:
+    for seg in res.trace.segments:
+        if seg.end_event != "detect":
+            continue
+        d = {"source": seg.source_id, "power": seg.power, "offset": seg.end_h, "chief": seg.chief,
+             "wavelength": seg.wavelength}
+        if res.gaussian and seg.chief:
+            gs = res.gaussian.end_state(seg)
+            if gs is not None:
+                d.update({"w_t": gs.wt, "w_s": gs.ws, "R_t": gs.Rt})
+        res.detectors.setdefault(seg.end_comp or "", []).append(d)
+
+
+# ---------------------------------------------------------------------------
+# beam-path utilities used by plots, constraints and the optimiser
+# ---------------------------------------------------------------------------
+
+@dataclass
+class PathSample:
+    s: np.ndarray          # cumulative geometric path coordinate [m]
+    wt: np.ndarray
+    ws: np.ndarray
+    Rt: np.ndarray
+    opl: np.ndarray        # cumulative optical path length
+    marks: list[tuple[float, str, str]]  # (s, label, component id)
+
+
+def sample_path(res: SimResult, path: list[Segment], npts: int = 120) -> PathSample | None:
+    if res.gaussian is None:
+        return None
+    S, WT, WS, RT, OPL = [], [], [], [], []
+    marks: list[tuple[float, str, str]] = []
+    comp_names = {getattr(e, "comp_id", None): getattr(e, "label", "") for e in res.elements}
+    src_label = {s.comp_id: s.label for s in res.sources}
+    for k, seg in enumerate(path):
+        st = res.gaussian.start.get(seg.id)
+        if st is None:
+            break
+        s, wt, ws = res.gaussian.sample(seg, npts)
+        S.append(seg.cum_geom + s)
+        WT.append(wt)
+        WS.append(ws)
+        q = st.qt + s / st.n
+        inv = 1.0 / q
+        with np.errstate(divide="ignore"):
+            RT.append(np.where(np.abs(inv.real) > 1e-15, st.n / np.where(inv.real == 0, 1, inv.real), np.inf))
+        OPL.append(seg.cum_opt + s * seg.n)
+        if k == 0:
+            marks.append((seg.cum_geom, src_label.get(seg.source_id, "source"), seg.source_id))
+        if seg.end_comp is not None:
+            el = seg.end_element
+            marks.append((seg.cum_geom + seg.length, (el.label if el is not None else comp_names.get(seg.end_comp, "")), seg.end_comp))
+    if not S:
+        return None
+    return PathSample(np.concatenate(S), np.concatenate(WT), np.concatenate(WS), np.concatenate(RT),
+                      np.concatenate(OPL), marks)
+
+
+def path_description(res: SimResult, path: list[Segment]) -> str:
+    names = []
+    src_label = {s.comp_id: s.label for s in res.sources}
+    if path:
+        names.append(src_label.get(path[0].source_id, "source"))
+    for seg in path:
+        if seg.end_element is not None:
+            tag = {"reflect": " (R)", "split": "", "transmit": "", "refract": ""}.get(seg.end_event, f" ({seg.end_event})")
+            nxt = path[path.index(seg) + 1].start_kind if path.index(seg) + 1 < len(path) else ""
+            tag = " (R)" if nxt == "reflect" else (" (T)" if seg.end_event == "split" else tag)
+            names.append(seg.end_element.label + tag)
+        else:
+            names.append("∞")
+    out = " → ".join(names)
+    return out if len(out) < 160 else out[:157] + "…"
+
+
+def beam_distance(res: SimResult, a: str, b: str) -> tuple[float, float] | None:
+    """(geometric, optical) path length along the chief ray between the first
+    interaction with component a and the following interaction with b."""
+    for sid in res.trace.roots:
+        for path in res.trace.leaf_paths(sid):
+            ia = ib = None
+            for k, seg in enumerate(path):
+                if ia is None:
+                    if k == 0 and seg.source_id == a:
+                        ia = -1          # distance measured from the source output plane
+                    elif seg.end_comp == a:
+                        ia = k
+                        continue
+                    else:
+                        continue
+                if seg.end_comp == b:
+                    ib = k
+                    break
+            if ia is not None and ib is not None:
+                s0 = path[ia].cum_geom + path[ia].length if ia >= 0 else 0.0
+                o0 = path[ia].cum_opt + path[ia].length * path[ia].n if ia >= 0 else 0.0
+                s1 = path[ib].cum_geom + path[ib].length
+                o1 = path[ib].cum_opt + path[ib].length * path[ib].n
+                return s1 - s0, o1 - o0
+    return None
+
+
+def incoming_direction(res: SimResult, cid: str) -> tuple[float, float] | None:
+    for seg in res.trace.segments:
+        if seg.chief and seg.end_comp == cid:
+            return seg.d
+    return None
+
+
+def beam_state_at(res: SimResult, cid: str) -> BeamState | None:
+    if res.gaussian is None:
+        return None
+    for seg in res.trace.segments:
+        if seg.chief and seg.end_comp == cid:
+            return res.gaussian.end_state(seg)
+    return None

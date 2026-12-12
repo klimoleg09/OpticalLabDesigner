@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "optlab"
+version = "0.1.0"
+description = "Optical Laboratory Designer & Simulator - optical table layout, ray tracing, Gaussian beams, cavity mode matching"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6"]
+
+[project.gui-scripts]
+optlab = "optlab.gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+optlab = ["examples/*.json", "resources/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "package: tests that need the external knife_edge_multi_radius_F5_package (skipped if absent)",
+    "gui: tests that need a Qt platform (offscreen)",
+]
