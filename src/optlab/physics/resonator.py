@@ -27,7 +27,8 @@ from ..units import C_LIGHT
 class Element:
     """One element of a round trip.
 
-    kind: 'space' (d, n), 'mirror' (R, theta), 'interface' (n1, n2, R, theta),
+    kind: 'space' (d, n), 'mirror' (R, theta, n = index of the medium it reflects in),
+          'interface' (n1, n2, R, theta),
           'lens' (f, theta)
     """
 
@@ -46,7 +47,7 @@ class Element:
         if self.kind == "space":
             return abcd.free_space(self.d, self.n)
         if self.kind == "mirror":
-            return abcd.mirror(self.R, self.theta, plane)
+            return abcd.mirror(self.R, self.theta, plane, self.n)  # n = medium in front of the mirror
         if self.kind == "interface":
             return abcd.interface(self.n1, self.n2, self.R, self.theta, plane)
         if self.kind == "lens":
@@ -206,9 +207,9 @@ def linear_cavity(L: float, R1: float, R2: float, wavelength: float, n: float = 
     travelling towards mirror 2 (the plane where an input beam must match)."""
     els = [
         Element("space", d=L, n=n, label="M1->M2"),
-        Element("mirror", R=R2, reflectivity=refl2, label="M2"),
+        Element("mirror", R=R2, n=n, reflectivity=refl2, label="M2"),
         Element("space", d=L, n=n, label="M2->M1"),
-        Element("mirror", R=R1, reflectivity=refl1, label="M1"),
+        Element("mirror", R=R1, n=n, reflectivity=refl1, label="M1"),
     ]
     return Resonator(els, wavelength, name, extra_loss, n_ref=n)
 

@@ -144,7 +144,7 @@ def input_substrate_matrices(c: Component) -> tuple[np.ndarray, np.ndarray, str]
     ncav = float(c.p("n_intra", 1.0))
     R1 = float(c.p("R1"))
     M = abcd.chain(abcd.free_space(-t, 1.0), abcd.free_space(t, nsub), abcd.interface(nsub, ncav, R1, 0.0, "t"))
-    f_eff = -R1 / (nsub - 1.0) if not math.isinf(R1) else math.inf
+    f_eff = -R1 * ncav / (nsub - ncav) if not (math.isinf(R1) or nsub == ncav) else math.inf
     return M, M.copy(), (f"input substrate included: n = {nsub:.4f}, t = {t * 1e3:.2f} mm, "
                          f"curved HR surface acts as lens f ≈ {f_eff * 1e3:.1f} mm")
 
@@ -194,9 +194,14 @@ def analyse_cavities(scene: Scene, res: SimResult) -> None:
         dtheta = math.asin(max(-1.0, min(1.0, ax[0] * seg.d[1] - ax[1] * seg.d[0])))  # signed angle axis -> ray
         rel = sub(seg.p1, c.pos)
         dx = ax[0] * rel[1] - ax[1] * rel[0]   # perpendicular offset of the hit point from the cavity axis
-        # angle inside the cavity medium (Snell, small angle)
-        rep = mismatch_report(g_in.qt, g_in.qs, qt_cav, qs_cav, wl, n_cav, gs.M2t, gs.M2s, dx=dx,
-                              dtheta=dtheta / n_cav)
+        # The chief ray (offset, angle) must pass through the same substrate
+        # matrix as q: the curved HR surface also deflects an off-axis ray.
+        # Reduced ray vector (x, n*u): air side n = 1, cavity side n = n_cav.
+        v = Mt @ np.array([dx, dtheta])
+        dx_c, dtheta_c = float(v[0]), float(v[1]) / n_cav
+        rep = mismatch_report(g_in.qt, g_in.qs, qt_cav, qs_cav, wl, n_cav, gs.M2t, gs.M2s, dx=dx_c,
+                              dtheta=dtheta_c)
+        rep["dx_at_hr"], rep["dtheta_in_air"] = dx, dtheta
         rep["source"] = seg.source_id
         rep["segment"] = seg.id
         rep["assumptions"] = [
@@ -208,7 +213,8 @@ def analyse_cavities(scene: Scene, res: SimResult) -> None:
         ]
         if rep.get("M2_warning"):
             rep["assumptions"].append("Source M² ≠ 1: overlap computed for a TEM00 field with the real radius and "
-                                      "curvature (upper estimate; real fundamental-mode coupling is lower).")
+                                      "curvature (approximation, not a rigorous bound on the real "
+                                      "fundamental-mode coupling).")
         rep["q_in_t"], rep["q_in_s"] = g_in.qt, g_in.qs
         rep["q_cav_t"], rep["q_cav_s"] = qt_cav, qs_cav
         rep["n"] = n_cav

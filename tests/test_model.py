@@ -163,7 +163,9 @@ def test_coincident_thin_elements_all_applied():
     assert aux
     for g in aux:
         x = g.p0[0] - g.p0[1] / g.d[1] * g.d[0]
-        assert math.isclose(x, 0.2, abs_tol=1e-12)
+        # marginal rays reach the 2nd lens slightly oblique (theta ~ 5 mrad): the
+        # Coddington tilt correction of the ideal lens is O(theta^2) ~ 1e-5 relative
+        assert math.isclose(x, 0.2, rel_tol=1e-4)
 
 
 def test_discrete_inventory_optimisation():

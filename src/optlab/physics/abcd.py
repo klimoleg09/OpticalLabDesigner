@@ -44,30 +44,55 @@ def thin_lens(f: float) -> Matrix:
     return np.array([[1.0, 0.0], [-1.0 / f, 1.0]])
 
 
-def thin_lens_tilted(f: float, theta: float, plane: str) -> Matrix:
-    """Thin lens traversed at angle of incidence ``theta`` [rad].
+NOMINAL_LENS_INDEX = 1.5
 
-    Standard thin-lens astigmatism approximation (Kogelnik & Li 1966):
-    ``f_t = f cos(theta)``, ``f_s = f / cos(theta)``.
+
+def tilted_lens_focals(f: float, theta: float, n_glass: float = NOMINAL_LENS_INDEX) -> tuple[float, float]:
+    """Effective (tangential, sagittal) focal lengths of a thin lens of nominal
+    focal length ``f`` traversed at angle of incidence ``theta`` [rad].
+
+    Thin-lens limit of the Coddington equations for two tilted thin
+    refracting surfaces (lens in air, glass index ``n_glass``)::
+
+        1/f_s = (n cos(theta') - cos(theta)) / ((n - 1) f),   sin(theta) = n sin(theta')
+        f_t   = f_s cos^2(theta)
+
+    An *ideal* thin lens has no defined glass index; ``n_glass`` = 1.5 is used
+    as a nominal value (documented in PHYSICS.md).  Both focal lengths shorten
+    with tilt; at normal incidence ``f_t = f_s = f``.
     """
-    c = math.cos(theta)
-    if plane == "t":
-        return thin_lens(f * c)
-    return thin_lens(f / c)
+    if math.isinf(f):
+        return math.inf, math.inf
+    if theta == 0.0:
+        return f, f
+    s, c = math.sin(theta), math.cos(theta)
+    ct = math.sqrt(max(0.0, 1.0 - (s / n_glass) ** 2))
+    k = (n_glass * ct - c) / (n_glass - 1.0)
+    f_s = f / k
+    return f_s * c * c, f_s
 
 
-def mirror(R: float, theta: float = 0.0, plane: str = "t") -> Matrix:
-    """Spherical mirror of radius ``R`` [m] (R>0 concave) at incidence ``theta``.
+def thin_lens_tilted(f: float, theta: float, plane: str, n_glass: float = NOMINAL_LENS_INDEX) -> Matrix:
+    """Thin lens traversed at angle of incidence ``theta`` [rad]
+    (Coddington thin-lens limit, see :func:`tilted_lens_focals`)."""
+    ft, fs = tilted_lens_focals(f, theta, n_glass)
+    return thin_lens(ft if plane == "t" else fs)
 
-    ``R_eff,t = R cos(theta)``, ``R_eff,s = R / cos(theta)``.
-    Identical to ``Mirror(R, theta, horizontal)`` of the reference package
+
+def mirror(R: float, theta: float = 0.0, plane: str = "t", n: float = 1.0) -> Matrix:
+    """Spherical mirror of radius ``R`` [m] (R>0 concave) at incidence ``theta``
+    in a medium of index ``n``.
+
+    ``R_eff,t = R cos(theta)``, ``R_eff,s = R / cos(theta)``; with reduced
+    slopes the power is ``C = -2 n / R_eff``.  For ``n = 1`` identical to
+    ``Mirror(R, theta, horizontal)`` of the reference package
     (horizontal == tangential).
     """
     if math.isinf(R):
         return identity()
     c = math.cos(theta)
     R_eff = R * c if plane == "t" else R / c
-    return np.array([[1.0, 0.0], [-2.0 / R_eff, 1.0]])
+    return np.array([[1.0, 0.0], [-2.0 * n / R_eff, 1.0]])
 
 
 def interface(n1: float, n2: float, R: float = math.inf, theta1: float = 0.0, plane: str = "t") -> Matrix:

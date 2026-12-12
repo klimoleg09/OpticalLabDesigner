@@ -185,11 +185,20 @@ class ThinLens(Element):
         t = self.tangent
         u = dot(ray.d, t) / abs(da)
         hh = dot(sub(hit.point, self.center), t)
+        # Effective focal lengths at this incidence angle (Coddington thin-lens
+        # limit, nominal glass index; see abcd.tilted_lens_focals).
+        ft_eff, _ = abcd.tilted_lens_focals(self.f_t, theta)
+        _, fs_eff = abcd.tilted_lens_focals(self.f_s, theta)
         if not math.isinf(self.f_t):
-            u = u - hh / self.f_t
+            # tan-space mapping u' = u - g*hh/f.  For a bundle around a ray at
+            # angle theta this gives an in-plane focal length f/(g cos theta);
+            # g is chosen so it equals ft_eff, keeping rays and the Gaussian
+            # matrix consistent.  At normal incidence g = 1 (perfect imaging).
+            g = self.f_t / (ft_eff * math.cos(theta))
+            u = u - g * hh / self.f_t
         d_new = unit(add(ax, mul(t, u)))
-        Mt = abcd.thin_lens_tilted(self.f_t, theta, "t")
-        Ms = abcd.thin_lens_tilted(self.f_s, theta, "s")
+        Mt = abcd.thin_lens(ft_eff)
+        Ms = abcd.thin_lens(fs_eff)
         return Interaction([Out(d_new, ray.power * self.T, "transmit", Mt, Ms)], "transmit", theta, h)
 
 
@@ -244,7 +253,8 @@ class Mirror(Element):
             jr, _ = _norm_jones((eh * math.sqrt(Rh), ev * math.sqrt(Rv)))
             d_r = unit(reflect(ray.d, n_loc))
             outs.append(Out(d_r, ray.power * pr, "reflect",
-                            abcd.mirror(R_seen, theta, "t"), abcd.mirror(R_seen, theta, "s"), jones=jr))
+                            abcd.mirror(R_seen, theta, "t", ray.n), abcd.mirror(R_seen, theta, "s", ray.n),
+                            jones=jr))
         if pt > 0:
             jt, _ = _norm_jones((eh * math.sqrt(Th), ev * math.sqrt(Tv)))
             outs.append(Out(ray.d, ray.power * pt, "transmit", jones=jt,
@@ -414,8 +424,10 @@ class RefractiveSolid(Element):
             R = math.inf
         d_refl = unit(add(ray.d, mul(Np, 2.0 * cos_i)))
         if k < 0:
-            return Interaction([Out(d_refl, ray.power, "tir", abcd.mirror(R, theta1, "t"),
-                                    abcd.mirror(R, theta1, "s"))], "tir", theta1, h,
+            # reflection: mirror convention (R>0 concave = centre on the incident
+            # side = behind the ray) is the opposite of the refraction sign above
+            return Interaction([Out(d_refl, ray.power, "tir", abcd.mirror(-R, theta1, "t", n1),
+                                    abcd.mirror(-R, theta1, "s", n1))], "tir", theta1, h,
                                {"n1": n1, "n2": n2})
         cos_t = math.sqrt(k)
         d_t = unit(add(mul(ray.d, eta), mul(Np, eta * cos_i - cos_t)))
@@ -433,9 +445,10 @@ class RefractiveSolid(Element):
             jr, _ = _norm_jones((eh * rp, ev * rs))
             outs.append(Out(d_t, ray.power * pt, "refract", Mt, Ms, n=n2, jones=jt))
             if pr > 0:
-                # surface reflection: concave (centre ahead, R>0) focuses
-                outs.append(Out(d_refl, ray.power * pr, "reflect", abcd.mirror(R, theta1, "t"),
-                                abcd.mirror(R, theta1, "s"), jones=jr, note="Fresnel reflection"))
+                # surface reflection: concave as seen by the incident ray means the
+                # centre lies behind the hit point (R < 0 in the refraction sign) -> -R
+                outs.append(Out(d_refl, ray.power * pr, "reflect", abcd.mirror(-R, theta1, "t", n1),
+                                abcd.mirror(-R, theta1, "s", n1), jones=jr, note="Fresnel reflection"))
         else:
             outs.append(Out(d_t, ray.power, "refract", Mt, Ms, n=n2))
         return Interaction(outs, "refract", theta1, h, {"n1": n1, "n2": n2, "entering": entering})
