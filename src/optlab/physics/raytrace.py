@@ -314,7 +314,10 @@ def propagate_gaussian(trace: TraceResult, sources: list[Source]) -> GaussianRes
                                         f"{extra['clip_transmission'] * 100:.2f} % ({extra.get('clip_model', '')}).")
                 ap = getattr(el, "aperture", None)
                 is_stop = el.__class__.__name__ == "Stop"
-                if (not is_stop) and ap and abs(seg.end_h) + 1.5 * end.wt > 0.5 * ap and seg.end_event not in ("loop",):
+                # solids (cubes, prisms, thick lenses): h is measured from the body centre, not
+                # from the hit face, so the thin-element aperture check does not apply
+                is_solid = el.__class__.__name__ == "RefractiveSolid"
+                if (not is_stop) and (not is_solid) and ap and abs(seg.end_h) + 1.5 * end.wt > 0.5 * ap and seg.end_event not in ("loop",):
                     a = 0.5 * ap
                     T = 1.0 - math.exp(-2.0 * a * a / (end.wt * end.wt))
                     note["aperture_warning"] = True
