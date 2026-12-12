@@ -1,10 +1,11 @@
 # Validation report
 
-Executed on 2026-12-12 (Windows 10, Python 3.12.10, PySide6 6.12.1, NumPy 2.5.5, SciPy 1.18.1):
+Executed on 2026-12-13 (Windows 10, Python 3.12.10, PySide6 6.12.1, NumPy 2.5.5, SciPy 1.18.1):
 
 ```
-.venv\Scripts\python.exe -m pytest -q      ->  85 passed in 13.25 s (0 skipped, 0 failed)
+.venv\Scripts\python.exe -m pytest -q      ->  101 passed in 19.06 s (0 skipped, 0 failed)
 dist\OpticalLabDesigner\OpticalLabDesigner.exe --selftest   ->  SELFTEST PASSED
+                                               (includes: parts catalogue 538 parts, insert AC254-100-B)
 ```
 
 Only the tests listed here were executed. Tolerances are defined in
@@ -18,7 +19,8 @@ Only the tests listed here were executed. Tolerances are defined in
 | `test_package_regression.py` (8) | reference package: FPI eigenmode identical at 588/1178 nm; OPO round trip and eigenmodes; external propagation pipeline (max rel. dev. < 1e-9); knife-edge fits reproduce the package's own CSV results (rel. 1e-6 / 1e-4); crystal-index discrepancy documented |
 | `test_review_fixes.py` (6) | regressions for the independent physics review: mirror power in a medium (C = −2n/R); sign of Fresnel/TIR reflection at curved surfaces; Coddington tilted-lens values; tilted-lens rays agree with the Gaussian matrix; substrate lens applied to the misalignment ray |
 | `test_model.py` (15) | all component types build; save/load and inf serialisation; validation and v1→v2 migration; constraints (ref, conflict, along-beam); distance modes differ; relative placement; mode matching bounded in [0,1]; optimiser ≥ brute-force grid optimum − 1e-3; coincident thin elements; discrete inventory search; seeded Monte Carlo; caustic fit recovers parameters |
-| `test_gui.py` (13, offscreen) | add/undo/redo; move/rotate/copy/paste/delete; 5 examples open and export PNG/SVG/PDF; PNG size and transparency; save/load through the window; constraint follows on move; properties panel for every type and all units; project switch with selection; Gaussian toggle and scale |
+| `test_gui.py` (14, offscreen) | add/undo/redo; move/rotate/copy/paste/delete; 5 examples open and export PNG/SVG/PDF; PNG size and transparency; save/load through the window; constraint follows on move; properties panel for every type and all units; project switch with selection; Gaussian toggle and scale; parts catalogue search → insert → properties → undo/redo → export |
+| `test_catalog.py` (15) | Thorlabs catalogue: 538 unique parts, link format, every part maps to a simulated type; all 30 glass formulas reproduce the catalogue n_d to 1e-5; every lens glass has dispersion data; **published EFL and BFL of all 422 lenses/achromats follow from the transcribed radii, thicknesses and glasses** (each within 2 % + radius rounding; median deviation 0.075 %); lookup incl. coated variants and invalid suffixes; search; Gaussian q through LA1509, AC254-100-B (cemented), LE1234, LC1120 equals the product of the datasheet surface matrices (1e-9); real ray through AC254-100-B crosses the axis at the paraxial BFL (2e-4) and at the published 97.1 mm (±1.5 mm); reversed lens swaps BFL/FFL; catalogue record survives save/load; out-of-band coating and glass-range warnings; mirror part reflects with the published R |
 
 ## Independent review
 
@@ -36,4 +38,10 @@ These features are implemented but not covered by tests: interactive
 drag/snap behaviour with a real mouse, the PDF/SVG visual appearance, the
 optimiser and tolerance dialogs (their backends are tested), knife-edge
 import via the dialog (the adapter is tested), and crash recovery after a
-real crash.
+real crash. For the parts catalogue, the transcription of the Thorlabs
+tables was checked only through the internal consistency test above (focal
+lengths recomputed from the surfaces). Values that do not enter f/BFL, such
+as edge thickness, coating reflectance curves and availability, are not
+cross-checked. The glass of the four N-SF11 bi-concave lenses (LD2746,
+LD2568, LD2060, LD2297) was inferred from f and R; the focal-length test
+confirms that it is consistent.

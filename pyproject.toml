@@ -25,7 +25,7 @@ optlab = "optlab.gui.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-optlab = ["examples/*.json", "resources/*"]
+optlab = ["examples/*.json", "resources/*", "catalog/data/thorlabs/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

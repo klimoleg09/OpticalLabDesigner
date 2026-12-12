@@ -49,6 +49,37 @@ Add a branch to `gui/symbols.py: paint_component` (scene units are
 millimetres, y down, origin = reference point). Draw original artwork only:
 assets from the Inkscape ComponentLibrary (CC BY-NC 3.0) must not be copied.
 
+## Adding vendor parts to the catalogue
+
+Catalogue data are plain text files in `src/optlab/catalog/data/<vendor>/`,
+one per product family. They are read by `catalog/parts.py`:
+
+```
+# source: https://www.thorlabs.com/<family page>      (shown in the app)
+# retrieved: 2026-12-12
+# family: achromat          # plano_convex | plano_concave | biconvex | biconcave | meniscus |
+                            # achromat | concave_mirror | flat_mirror
+# prefix_title: Achromatic Doublet, AR Coated 650 - 1050 nm
+# design_wavelength_nm: 855
+# coating: B (650 - 1050 nm AR)            # or coated_suffixes: A,B,C for uncoated base parts
+H:Diameter|f|fb|R1|R2|R3|tc1|tc2|te|Materials
+AC050-008-B|5.0|7.5|4.8|4.6|-3.9|-36.0|2.8|1.8|3.8|N-BAF10/N-SF6HT
+```
+
+* Lengths are in mm. Sizes such as `1"` and `Ø1/2"` are converted, and
+  `Plano` means a flat surface. Radii follow the lens-maker convention
+  (R1 faces the collimated input).
+* Column headers are matched by the regular expressions in `_col_key`.
+  Header names as published by the vendor usually work.
+* Every glass must exist in `physics/materials.py` (Sellmeier or
+  polynomial form). Also add its catalogue n_d to `CATALOG_ND`.
+  `test_glass_dispersion_reproduces_catalogue_nd` then checks the
+  transcription.
+* `test_published_focal_lengths_follow_from_the_surfaces` recomputes f and
+  BFL for every lens. A typo in a radius or a wrong glass fails this test.
+* Run `pytest tests/test_catalog.py` after adding a file, and record the
+  retrieval date.
+
 ## Tests
 
 Add the type to an existing physics test or write a new one comparing with

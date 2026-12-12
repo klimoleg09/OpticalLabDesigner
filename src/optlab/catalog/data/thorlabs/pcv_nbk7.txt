@@ -1,0 +1,26 @@
+# source: https://www.thorlabs.com/n-bk7-plano-concave-lenses-uncoated
+# retrieved: 2026-12-12 (product table transcribed by tools; values as published)
+# family: plano_concave
+# prefix_title: N-BK7 Plano-Concave Lens
+# material: N-BK7
+# design_wavelength_nm: 587.6
+# n_design: 1.515 (at 633 nm, as published)
+# clear_aperture: >90% of diameter
+# focal_tolerance: ±1%
+# row_design_wavelength_nm: LC1259,LC1258,LC1254 = 632.8   (published: Ø25 mm lenses designed at 632.8 nm)
+# coating_suffixes: A,B,C
+H:Diameter|Focal Length|Diopter|Radius of Curvature|Center Thickness|Edge Thickness|Back Focal Length
+LC1975|6.0 mm|-23.9 mm|-41.8|-12.4 mm|2.0 mm|2.4 mm|-25.2 mm
+LC1906|9.0 mm|-26.9 mm|-37.2|-13.9 mm|2.0 mm|2.7 mm|-28.2 mm
+LC1054|1/2"|-24.9 mm|-40.2|-12.9 mm|3.0 mm|4.7 mm|-26.9 mm
+LC1060|1/2"|-29.9 mm|-33.4|-15.4 mm|3.0 mm|4.4 mm|-31.8 mm
+LC1439|1/2"|-49.8 mm|-20.1|-25.7 mm|3.5 mm|4.3 mm|-52.1 mm
+LC1259|25.0 mm|-49.9 mm|-20.0|-25.7 mm|3.5 mm|6.7 mm|-52.2 mm
+LC1258|25.0 mm|-74.9 mm|-13.4|-38.6 mm|3.5 mm|5.6 mm|-77.3 mm
+LC1254|25.0 mm|-100.0 mm|-10.0|-51.5 mm|4.0 mm|5.5 mm|-102.6 mm
+LC1715|1"|-49.8 mm|-20.1|-25.7 mm|3.5 mm|6.9 mm|-52.1 mm
+LC1582|1"|-74.7 mm|-13.4|-38.6 mm|3.5 mm|5.6 mm|-77.0 mm
+LC1120|1"|-99.6 mm|-10.0|-51.5 mm|4.0 mm|5.6 mm|-102.2 mm
+LC1315|2"|-74.7 mm|-13.4|-38.6 mm|3.5 mm|13.0 mm|-77.0 mm
+LC1093|2"|-99.6 mm|-10.0|-51.5 mm|4.0 mm|10.7 mm|-102.2 mm
+LC1611|2"|-149.4 mm|-6.7|-77.2 mm|4.0 mm|8.3 mm|-152.0 mm

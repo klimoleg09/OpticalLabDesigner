@@ -501,6 +501,107 @@ register(ComponentType("thick_lens", "Thick lens (R₁, R₂)", "Lenses", "full"
                        [P_rad("R1", "Front radius R₁", 0.1, "Lens-maker convention: R>0 centre of curvature on +x side."),
                         P_rad("R2", "Back radius R₂", -0.1), MAT(), NCUST(), P_bool("fresnel", "Fresnel reflections", False)] + LENS_GEO,
                        lens_fp, "lens_pos", build_general_thick, "Real spherical surfaces.", "thick lens general meniscus"))
+def lens_surfaces(c: Component) -> tuple[list[float], list[float], list[str]]:
+    """Vertex radii, element thicknesses and glasses of a catalogue lens in the
+    order the light meets them (lens-maker convention: R > 0 = centre of
+    curvature on the +x side).  ``reversed`` mirrors the lens about its centre."""
+    radii = [float(c.p("R1")), float(c.p("R2"))]
+    thick = [float(c.p("tc1"))]
+    mats = [str(c.p("mat1"))]
+    if float(c.p("tc2", 0.0) or 0.0) > 0.0:
+        radii.append(float(c.p("R3")))
+        thick.append(float(c.p("tc2")))
+        mats.append(str(c.p("mat2")))
+    if bool(c.p("reversed", False)):
+        radii = [-r for r in reversed(radii)]
+        thick = list(reversed(thick))
+        mats = list(reversed(mats))
+    return radii, thick, mats
+
+
+def build_multi_thick(c: Component, radii: list[float], thick: list[float], mats: list[str], D: float,
+                      fresnel: bool = False) -> BuildOutput:
+    """Singlet or cemented multiplet with real spherical surfaces.  Every glass
+    has its own dispersion; cemented interfaces refract between the two glasses."""
+    out = BuildOutput()
+    half = 0.5 * D
+    for R in radii:
+        if not math.isinf(R) and abs(R) < half:
+            half = 0.98 * abs(R)
+            out.warnings.append(f"{c.name}: aperture reduced to the surface radius.")
+    ncust = float(c.p("n_custom", 1.5))
+    nfun = [(lambda wl, m=m: refractive_index(m, wl, ncust)) for m in mats]
+    T = sum(thick)
+    xv = [-0.5 * T]
+    for t in thick:
+        xv.append(xv[-1] + t)
+    xe = [x + lens_sag(R, half) for x, R in zip(xv, radii)]
+    for i in range(len(thick)):
+        if xe[i + 1] - xe[i] <= 1e-6:
+            out.warnings.append(f"{c.name}: element {i + 1} has a non-positive edge thickness.")
+    sol = E.RefractiveSolid(c.id, c.pos, c.axis, 2 * half, nfun[0], fresnel, c.name)
+    ang = c.rad
+    N = len(thick)
+    for i, (R, x0) in enumerate(zip(radii, xv)):
+        front = i == 0
+        n_in = nfun[0] if front else nfun[i - 1]
+        n_out = None if (front or i == N) else nfun[i]
+        tag = "front" if front else ("back" if i == N else f"cement{i}")
+        if math.isinf(R):
+            a = W(c, x0, half if front else -half)
+            b = W(c, x0, -half if front else half)
+            s = E.Surface("seg", sol, a=a, b=b, outward=waxis(c, math.pi if front else 0.0), tag=tag)
+        else:
+            alpha = math.asin(min(1.0, half / abs(R)))
+            base = math.pi if R > 0 else 0.0
+            convex = (R > 0) if front else (R < 0)
+            s = E.Surface("arc", sol, c=W(c, x0 + R, 0.0), r=abs(R), phi0=base - alpha + ang, phi1=base + alpha + ang,
+                          arc_sign=1.0 if convex else -1.0, tag=tag)
+        s.n_in, s.n_out = n_in, n_out
+        sol.surfaces.append(s)
+    for i in range(N):
+        for sgn in (1.0, -1.0):
+            s = E.Surface("seg", sol, a=W(c, xe[i], sgn * half), b=W(c, xe[i + 1], sgn * half),
+                          outward=waxis(c, sgn * math.pi / 2), tag="edge")
+            s.n_in = nfun[i]
+            sol.surfaces.append(s)
+    out.elements.append(sol)
+    out.overlay["lens_profile"] = {"radii": radii, "thick": thick, "half": half}
+    return out
+
+
+def catalog_lens_fp(p):
+    d = float(p.get("diameter", IN))
+    t = float(p.get("tc1", 4e-3)) + float(p.get("tc2", 0.0) or 0.0)
+    sag = 0.0
+    for k in ("R1", "R2", "R3"):
+        R = float(p.get(k, math.inf))
+        if not math.isinf(R) and abs(R) > 1e-9:
+            sag = max(sag, abs(lens_sag(R, min(0.5 * d, 0.98 * abs(R)))))
+    h = 0.5 * t + sag + 1e-3
+    return (-h, -0.5 * d, h, 0.5 * d)
+
+
+def build_catalog_multi(c: Component) -> BuildOutput:
+    radii, thick, mats = lens_surfaces(c)
+    return build_multi_thick(c, radii, thick, mats, float(c.p("diameter")), bool(c.p("fresnel", False)))
+
+
+register(ComponentType("catalog_lens", "Lens from datasheet (R, t, glass)", "Lenses", "full",
+                       [P_rad("R1", "Radius R₁", 0.0515, "Lens-maker convention: R > 0 centre of curvature on +x side (light travels +x)."),
+                        P_rad("R2", "Radius R₂", math.inf),
+                        P_rad("R3", "Radius R₃ (doublets)", math.inf),
+                        P_len("tc1", "Centre thickness t₁", 3.6e-3, group="Geometry"),
+                        P_len("tc2", "Centre thickness t₂ (0 = singlet)", 0.0, group="Geometry"),
+                        P_choice("mat1", "Glass 1", "N-BK7", MATERIAL_NAMES),
+                        P_choice("mat2", "Glass 2", "N-SF2", MATERIAL_NAMES),
+                        NCUST(),
+                        P_bool("reversed", "Reversed (light enters through the last surface)", False),
+                        P_bool("fresnel", "Fresnel reflections (uncoated surfaces)", False),
+                        DIAM(), CLEAR()],
+                       catalog_lens_fp, "lens_real", build_catalog_multi,
+                       "Real spherical surfaces and glass dispersion from the datasheet (singlets and cemented doublets).",
+                       "catalog datasheet thorlabs doublet achromat singlet real lens"))
 register(ComponentType("cylindrical_lens", "Cylindrical lens", "Lenses", "full",
                        [ParamDef(**{**THIN_P[0].__dict__}), THIN_P[1],
                         P_choice("power_axis", "Focusing plane", "In table plane (tangential)",

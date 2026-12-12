@@ -109,6 +109,9 @@ class Component:
     z: int = 0
     height: float = 0.075   # beam height above the table (informational)
     notes: str = ""
+    # catalogue part this component was created from (vendor, part number, product
+    # link, published specifications); None for generic components
+    catalog: dict | None = None
 
     # ---------- geometry helpers ----------
     @property
@@ -169,6 +172,7 @@ class Component:
             "show_label": self.show_label, "label_offset": list(self.label_offset),
             "mount_offset": None if self.mount_offset is None else list(self.mount_offset),
             "group": self.group, "z": self.z, "height": self.height, "notes": self.notes,
+            "catalog": _encode_params(self.catalog) if self.catalog else None,
         }
 
     @classmethod
@@ -181,7 +185,8 @@ class Component:
                 label_offset=tuple(d.get("label_offset", (0.0, -0.03))),  # type: ignore[arg-type]
                 mount_offset=None if d.get("mount_offset") is None else tuple(d["mount_offset"]),  # type: ignore[arg-type]
                 group=d.get("group"), z=int(d.get("z", 0)), height=float(d.get("height", 0.075)),
-                notes=d.get("notes", ""))
+                notes=d.get("notes", ""),
+                catalog=_decode_params(d["catalog"]) if isinstance(d.get("catalog"), dict) else None)
         return c
 
 
@@ -194,23 +199,31 @@ def make_component(type_id: str, x: float = 0.0, y: float = 0.0, angle: float = 
 
 
 # JSON cannot hold inf: encode as strings
+def _enc(v: Any) -> Any:
+    if isinstance(v, float) and math.isinf(v):
+        return "inf" if v > 0 else "-inf"
+    if isinstance(v, dict):
+        return {k: _enc(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_enc(x) for x in v]
+    return v
+
+
+def _dec(v: Any) -> Any:
+    if v == "inf":
+        return math.inf
+    if v == "-inf":
+        return -math.inf
+    if isinstance(v, dict):
+        return {k: _dec(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_dec(x) for x in v]
+    return v
+
+
 def _encode_params(p: dict) -> dict:
-    out = {}
-    for k, v in p.items():
-        if isinstance(v, float) and math.isinf(v):
-            out[k] = "inf" if v > 0 else "-inf"
-        else:
-            out[k] = v
-    return out
+    return {k: _enc(v) for k, v in p.items()}
 
 
 def _decode_params(p: dict) -> dict:
-    out = {}
-    for k, v in p.items():
-        if v == "inf":
-            out[k] = math.inf
-        elif v == "-inf":
-            out[k] = -math.inf
-        else:
-            out[k] = v
-    return out
+    return {k: _dec(v) for k, v in p.items()}

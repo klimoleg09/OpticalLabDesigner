@@ -1,0 +1,20 @@
+# source: https://www.thorlabs.com/protected-silver-mirrors  (Overview + Specs tabs)
+# retrieved: 2026-12-12 (product list and specification table transcribed by tools; values as published)
+# family: flat_mirror
+# prefix_title: Protected Silver Mirror
+# substrate: Fused silica
+# reflectance: 0.97   (Ravg > 97% for 450 nm - 2 um; > 95% for 2 - 20 um)
+# reflectance_ir: 0.95 above 2000 nm
+# clear_aperture: >90% of diameter
+H:Diameter|Thickness|Band
+PF03-03-P01|7.0 mm|2.0 mm|450-20000 nm
+PF05-03-P01|1/2"|6.0 mm|450-20000 nm
+PF07-03-P01|19.0 mm|6.0 mm|450-20000 nm
+PF10-03-P01|1"|6.0 mm|450-20000 nm
+PF15-03-P01|1.5"|12.0 mm|450-20000 nm
+PF20-03-P01|2"|12.0 mm|450-20000 nm
+PF30-03-P01|3"|19.1 mm|450-20000 nm
+PF40-03-P01|4"|19.1 mm|450-20000 nm
+PFSQ05-03-P01|1/2" square|6.0 mm|450-20000 nm
+PFSQ10-03-P01|1" square|6.0 mm|450-20000 nm
+PFSQ20-03-P01|2" square|6.0 mm|450-20000 nm

@@ -72,6 +72,38 @@ def build(scene: Scene) -> tuple[list, list, list[str], dict]:
     return elements, sources, warnings, overlays
 
 
+def spectral_warnings(scene: Scene, trace) -> list[str]:
+    """Light reaching a component at a wavelength its data do not cover:
+    outside a catalogue part's specified coating band, or outside the valid
+    range of a glass dispersion formula."""
+    from ..physics.materials import valid_range
+    hits: dict[str, set[float]] = {}
+    for s in trace.segments:
+        if s.end_comp:
+            hits.setdefault(s.end_comp, set()).add(round(s.wavelength, 12))
+    out = []
+    for cid, wls in hits.items():
+        c = scene.components.get(cid)
+        if c is None:
+            continue
+        band = (c.catalog or {}).get("band")
+        mats = [c.params.get(k) for k in ("material", "mat1", "mat2") if k in c.params]
+        if c.type_id == "catalog_lens" and float(c.params.get("tc2", 0.0) or 0.0) <= 0.0:
+            mats = [c.params.get("mat1")]
+        for wl in sorted(wls):
+            if band and not (band[0] <= wl <= band[1]):
+                what = "coating" if c.type_id == "catalog_lens" else "reflectance"
+                out.append(f"{c.name}: used at {wl * 1e9:.0f} nm, outside the specified {what} band "
+                           f"{band[0] * 1e9:.0f}–{band[1] * 1e9:.0f} nm of {c.catalog.get('part', '')}; "
+                           f"the simulation still uses the in-band value.")
+            for m in mats:
+                rng = valid_range(str(m)) if m else None
+                if rng and not (rng[0] <= wl * 1e6 <= rng[1]):
+                    out.append(f"{c.name}: {wl * 1e9:.0f} nm is outside the valid range of the {m} dispersion "
+                               f"data ({rng[0] * 1e3:.0f}–{rng[1] * 1e3:.0f} nm); refractive index extrapolated.")
+    return out
+
+
 def escape_length(scene: Scene) -> float:
     b = scene.bounds()
     if b is None:
@@ -88,6 +120,7 @@ def simulate(scene: Scene, gaussian: bool | None = None, aux: bool | None = None
     do_g = scene.sim.gaussian if gaussian is None else gaussian
     gres = propagate_gaussian(trace, sources) if do_g else None
     res = SimResult(trace, gres, sources, elements, warnings, overlays=overlays)
+    res.build_warnings += spectral_warnings(scene, trace)
     analyse_cavities(scene, res)
     analyse_fibers(res)
     analyse_detectors(res)

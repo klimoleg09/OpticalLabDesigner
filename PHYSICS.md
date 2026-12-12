@@ -193,6 +193,40 @@ mismatch is not included (stated in the results).
   χ²_red > 1. Warnings are issued when the measured z-range does not constrain
   the parameters (for example all points within the Rayleigh range).
 
+## 9a. Vendor catalogue parts — `catalog/`, `model/components.py` (`catalog_lens`)
+
+* **Data.** Thorlabs product tables, transcribed on 2026-12-12 into
+  `catalog/data/thorlabs/*.txt`; each file names its source page. Per lens
+  they hold: diameter, f, BFL, radii R1…R3, centre thicknesses, edge
+  thickness, glass(es), design wavelength. Per mirror they hold: ROC or
+  flatness, thickness, average reflectance and the coating band.
+* **Lens model.** A lens is a stack of real spherical surfaces (lens-maker
+  sign convention; R > 0 = centre of curvature on the +x side). Its glasses
+  use Sellmeier or Schott-polynomial dispersion, evaluated at each ray's
+  wavelength. A cemented doublet has three surfaces; the inner one refracts
+  from glass 1 into glass 2 (`Surface.n_in` / `n_out`). The Gaussian beam
+  sees the product of the surface and slab matrices, so thick-lens
+  principal planes and BFL ≠ EFL are included. "Reversed" mirrors the lens
+  (curved side toward the image).
+* **Coatings.** An uncoated part has Fresnel reflections at each surface. A
+  coated variant (-A/-AB/-B/-C/-D) is modelled as an *ideal* AR coating:
+  there is no surface reflection, and the reflectance curve is not modelled.
+  When light reaches the part outside its specified band, a warning is
+  issued; the ideal coating is still used. A glass used outside the valid
+  range of its dispersion formula also gives a warning (the index is
+  extrapolated).
+* **Mirrors.** Mirrors use the average reflectance stated for the coating
+  (for example R = 0.99 for E02/E03, 0.97 for P01). The reflectance has no
+  wavelength or angle dependence, and the coating phase is not modelled. A
+  concave mirror is a sphere with the published radius of curvature.
+* **Consistency check.** For all 422 lenses the EFL and BFL computed
+  paraxially from the transcribed surfaces reproduce the published values
+  (median deviation 0.075 %, maximum 1.9 %); see `tests/test_catalog.py`.
+  The Thorlabs focal-length tolerance is ±1 %. Remaining deviations come
+  from radii rounded to 0.01–0.1 mm in the tables.
+* **Not modelled.** Aspheric surfaces (no aspheres in the catalogue), edge
+  bevels, the mount, coating group delay and polarisation dependence.
+
 ## 10. What is not simulated
 
 * Interference, coherence and phase summation (Mach–Zehnder and Michelson

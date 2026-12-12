@@ -9,6 +9,7 @@ $py = Join-Path $root ".venv\Scripts\python.exe"
     --name OpticalLabDesigner `
     --icon src\optlab\resources\app.ico `
     --add-data "src\optlab\resources;optlab\resources" `
+    --add-data "src\optlab\catalog\data;optlab\catalog\data" `
     --collect-submodules optlab `
     --exclude-module tkinter --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module IPython `
     --exclude-module pytest `

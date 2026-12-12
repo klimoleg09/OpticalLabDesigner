@@ -1,6 +1,7 @@
 """Dock panels: component library, properties, layers, analysis results."""
 from __future__ import annotations
 
+import html
 import math
 from typing import TYPE_CHECKING
 
@@ -353,6 +354,49 @@ class PropertiesPanel(QScrollArea):
         e = ValueEdit(kind, value, unit, dec, minimum, maximum, tip)
         return e
 
+    def _catalog_box(self, c) -> QGroupBox:
+        from ..catalog import find
+        cat = c.catalog
+        gb = QGroupBox(f"Vendor part: {cat.get('vendor', '')} {cat.get('part', '')}")
+        v = QVBoxLayout(gb)
+        modified = False
+        part = find(str(cat.get("part", "")))
+        if part is not None:
+            _tid, prm = part.component()
+            for k, val in prm.items():
+                cur = c.params.get(k)
+                if isinstance(val, float) and isinstance(cur, (int, float)):
+                    if not (math.isinf(val) and math.isinf(cur)) and abs(float(cur) - val) > 1e-12 * max(1.0, abs(val)):
+                        modified = k != "reversed"
+                        if modified:
+                            break
+                elif k not in ("reversed",) and cur != val:
+                    modified = True
+                    break
+        txt = (f"{cat.get('title', '')}<br><a href='{cat.get('url', '')}'>Product page</a> · "
+               f"<a href='{cat.get('source', '')}'>datasheet table</a>"
+               f"<br><span style='color:gray'>Data retrieved {cat.get('retrieved', '')}</span>")
+        if modified:
+            txt += ("<br><span style='color:#c0392b'>Parameters were edited: the component no longer matches the "
+                    "datasheet.</span>")
+        lab = QLabel(txt)
+        lab.setWordWrap(True)
+        lab.setOpenExternalLinks(True)
+        lab.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        v.addWidget(lab)
+        rows = cat.get("specs") or []
+        if rows:
+            tb = QTextBrowser()
+            tb.setOpenExternalLinks(True)
+            tb.setHtml("<table cellspacing=0 cellpadding=1>" + "".join(
+                f"<tr><td style='color:#555;padding-right:6px'>{html.escape(str(k))}</td>"
+                f"<td>{html.escape(str(val))}</td></tr>"
+                for k, val in rows if k not in ("Source",)) + "</table>"
+                + "".join(f"<p style='color:gray'>{html.escape(str(n))}</p>" for n in cat.get("notes") or []))
+            tb.setMaximumHeight(170)
+            v.addWidget(tb)
+        return gb
+
     def _build_single(self, c):
         w = self._clear()
         outer = QVBoxLayout(w)
@@ -364,6 +408,8 @@ class PropertiesPanel(QScrollArea):
                      + (f"<br><span style='color:gray'>{ct.capability_note}</span>" if ct.capability_note else ""))
         cap.setWordWrap(True)
         outer.addWidget(cap)
+        if c.catalog:
+            outer.addWidget(self._catalog_box(c))
 
         gb = QGroupBox("Placement")
         f = QFormLayout(gb)

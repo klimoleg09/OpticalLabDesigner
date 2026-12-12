@@ -1,0 +1,22 @@
+# source: https://www.thorlabs.com/n-bk7-positive-meniscus-lenses
+# retrieved: 2026-12-12 (product table transcribed by tools; values as published)
+# family: meniscus
+# prefix_title: N-BK7 Positive Meniscus Lens
+# material: N-BK7
+# design_wavelength_nm: 587.6
+# n_design: 1.515 (at 633 nm, as published)
+# clear_aperture: >90% of diameter
+# focal_tolerance: ±1%
+# coating_suffixes: A,B,C
+# note: both radii are listed as positive magnitudes; convex surface R1 faces the collimated input
+H:Diameter|Focal Length|Diopter|Radius of Curvature 1|Radius of Curvature 2|Center Thickness|Edge Thickness|Back Focal Length
+LE1234|25.4 mm|100 mm|+10.0|32.1 mm|82.2 mm|3.6 mm|2.0 mm|95.9 mm
+LE1156|25.4 mm|125 mm|+8.0|40.6 mm|106.9 mm|3.3 mm|2.0 mm|121.2 mm
+LE1104|25.4 mm|150 mm|+6.7|49.1 mm|131.6 mm|3.1 mm|2.0 mm|146.3 mm
+LE1202|25.4 mm|200 mm|+5.0|66.2 mm|182.2 mm|2.8 mm|2.0 mm|196.5 mm
+LE1929|25.4 mm|300 mm|+3.3|100.9 mm|288.2 mm|2.5 mm|2.0 mm|296.5 mm
+LE1076|50.8 mm|100 mm|+10.0|30.3 mm|65.8 mm|9.7 mm|1.1 mm|88.8 mm
+LE1418|50.8 mm|150 mm|+6.7|47.9 mm|119.3 mm|7.3 mm|2.7 mm|141.7 mm
+LE1015|50.8 mm|200 mm|+5.0|65.2 mm|171.6 mm|6.2 mm|2.9 mm|192.9 mm
+LE1613|50.8 mm|250 mm|+4.0|82.5 mm|224.7 mm|5.5 mm|2.9 mm|243.5 mm
+LE1985|50.8 mm|300 mm|+3.3|100.1 mm|279.1 mm|5.1 mm|3.0 mm|293.8 mm

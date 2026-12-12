@@ -1,0 +1,39 @@
+# source: https://www.thorlabs.com/fused-silica-broadband-dielectric-mirrors  (Overview + Specs tabs)
+# retrieved: 2026-12-12 (product list and specification table transcribed by tools; values as published)
+# family: flat_mirror
+# prefix_title: Broadband Dielectric Mirror
+# substrate: Fused silica
+# reflectance: 0.99   (Ravg > 99% for s and p, AOI 0 - 45 deg, inside the coating band)
+# aoi_range_deg: 0-45
+# clear_aperture: >85% of diameter
+# note: thickness by size from the Specs table; outside the band the reflectance is not specified (treated as unknown)
+H:Diameter|Thickness|Band
+BB03-E02|7.0 mm|2.0 mm|400-750 nm
+BB03-E03|7.0 mm|2.0 mm|750-1100 nm
+BB03-E04|7.0 mm|2.0 mm|1280-1600 nm
+BB05-E01|1/2"|6.0 mm|350-400 nm
+BB05-E02|1/2"|6.0 mm|400-750 nm
+BBSQ05-E02|1/2" square|6.0 mm|400-750 nm
+BB05-E03|1/2"|6.0 mm|750-1100 nm
+BBSQ05-E03|1/2" square|6.0 mm|750-1100 nm
+BB05-E04|1/2"|6.0 mm|1280-1600 nm
+BB07-E01|19.0 mm|6.0 mm|350-400 nm
+BB07-E02|19.0 mm|6.0 mm|400-750 nm
+BB07-E03|19.0 mm|6.0 mm|750-1100 nm
+BB07-E04|19.0 mm|6.0 mm|1280-1600 nm
+BB1-E01|1"|6.0 mm|350-400 nm
+BB1-E02|1"|6.0 mm|400-750 nm
+BBSQ1-E02|1" square|6.0 mm|400-750 nm
+BB1-E03|1"|6.0 mm|750-1100 nm
+BBSQ1-E03|1" square|6.0 mm|750-1100 nm
+BB1-E04|1"|6.0 mm|1280-1600 nm
+BB2-E01|2"|12.0 mm|350-400 nm
+BB2-E02|2"|12.0 mm|400-750 nm
+BBSQ2-E02|2" square|6.0 mm|400-750 nm
+BB2-E03|2"|12.0 mm|750-1100 nm
+BBSQ2-E03|2" square|6.0 mm|750-1100 nm
+BB2-E04|2"|12.0 mm|1280-1600 nm
+BB3-E02|3"|19.1 mm|400-750 nm
+BB3-E03|3"|19.1 mm|750-1100 nm
+BB4-E02|4"|19.1 mm|400-750 nm
+BB4-E03|4"|19.1 mm|750-1100 nm

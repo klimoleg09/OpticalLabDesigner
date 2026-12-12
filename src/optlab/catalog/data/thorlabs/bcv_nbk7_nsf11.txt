@@ -1,0 +1,20 @@
+# source: https://www.thorlabs.com/n-bk7-and-n-sf11-bi-concave-lenses-uncoated
+# retrieved: 2026-12-12 (product table transcribed by tools; values as published)
+# family: biconcave
+# prefix_title: Bi-Concave Lens
+# material: N-BK7
+# design_wavelength_nm: 587.6
+# n_design: N-BK7 1.515, N-SF11 1.778 (as published)
+# clear_aperture: >=90% of diameter
+# focal_tolerance: ±1%
+# row_material: LD2746,LD2568,LD2060,LD2297 = N-SF11   (page lists N-BK7 or N-SF11; assignment follows from f and R - checked by tests)
+# coating_suffixes: A,B,C
+H:Diameter|Focal Length|Diopter|Radius of Curvature|Center Thickness|Edge Thickness|Back Focal Length
+LD2746|6.0 mm|-6.0 mm|-166.7|-9.7 mm|1.5 mm|2.5 mm|-6.4 mm
+LD2568|9.0 mm|-9.0 mm|-111.1|-14.4 mm|2.0 mm|3.4 mm|-9.5 mm
+LD2060|1/2"|-15.0 mm|-66.7|-24.0 mm|3.0 mm|4.7 mm|-15.7 mm
+LD1357|1/2"|-50.0 mm|-20.0|-52.1 mm|3.5 mm|4.3 mm|-51.0 mm
+LD2297|1"|-25.0 mm|-40.0|-39.6 mm|3.0 mm|7.2 mm|-25.6 mm
+LD1464|1"|-50.0 mm|-20.0|-52.0 mm|3.0 mm|6.1 mm|-50.8 mm
+LD1170|1"|-75.0 mm|-13.3|-77.9 mm|3.5 mm|5.6 mm|-75.9 mm
+LD1613|1"|-100.0 mm|-10.0|-103.7 mm|4.0 mm|5.6 mm|-101.0 mm

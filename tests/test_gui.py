@@ -126,6 +126,31 @@ def test_properties_panel_builds_for_every_type(win):
     win.set_units("mm")
 
 
+def test_catalogue_panel_insert_part(win, tmp_path):
+    """Search a Thorlabs part, insert it, properties show the vendor box, export renders it."""
+    win.catalog.search.setText("AC254-100-B")
+    assert win.catalog.tree.topLevelItemCount() >= 1
+    assert win.catalog.current_part().part_no == "AC254-100-B"
+    assert "thorlabs.com/item/AC254-100-B" in win.catalog.details.toHtml()
+    n0 = len(win.scene_model.components)
+    win.catalog.insert_current()
+    assert len(win.scene_model.components) == n0 + 1
+    c = [c for c in win.scene_model.components.values() if c.catalog][0]
+    assert c.type_id == "catalog_lens" and c.catalog["part"] == "AC254-100-B"
+    win._select_ids([c.id])
+    win.props.refresh()
+    assert win.props.findChildren(type(win.catalog.details))  # vendor-part datasheet box shown
+    win.undo_stack.undo()
+    assert len(win.scene_model.components) == n0
+    win.undo_stack.redo()
+    c2 = win.add_catalog_part("CM254-200-P01", (0.3, 0.3))
+    assert c2.type_id == "concave_mirror" and c2.params["roc"] == pytest.approx(0.4)
+    from optlab.gui.dialogs import export_image, setup_bounds
+    p = tmp_path / "cat.png"
+    export_image(win, str(p), setup_bounds(win), width_px=800)
+    assert p.stat().st_size > 1000
+
+
 def test_switch_project_with_selection(win):
     """Regression: replacing the scene while items are selected must not query removed components."""
     win.open_example("telescope")

@@ -1,8 +1,20 @@
-"""Refractive-index models (Sellmeier).  Coefficients: see REFERENCES.md.
+"""Refractive-index models.  Coefficients: see REFERENCES.md.
 
-``n(lambda)`` with lambda the vacuum wavelength in metres.  Sellmeier form::
+``n(lambda)`` with lambda the vacuum wavelength in metres.
+
+Sellmeier form (most glasses)::
 
     n^2 - 1 = sum_i B_i L^2 / (L^2 - C_i),   L in micrometres, C_i in um^2
+
+Some HOYA / HIKARI catalogue glasses are published with the Schott-type
+polynomial::
+
+    n^2 = A0 + A1 L^2 + A2 L^-2 + A3 L^-4 + A4 L^-6 + A5 L^-8
+
+Glass coefficients were copied from the manufacturer catalogue data as
+reproduced on refractiveindex.info ("specs" shelf, retrieved 2026-12-12);
+``CATALOG_ND`` keeps the catalogue n_d used by the tests to check every
+transcription (n at 587.56 nm must reproduce n_d to 2e-5).
 """
 from __future__ import annotations
 
@@ -15,22 +27,82 @@ SELLMEIER: dict[str, tuple[tuple[float, float, float], tuple[float, float, float
     "CaF2": ((0.5675888, 0.4710914, 3.8484723), (0.050263605 ** 2, 0.1003909 ** 2, 34.649040 ** 2), (0.23, 9.7)),
     "Sapphire (o)": ((1.4313493, 0.65054713, 5.3414021), (0.0726631 ** 2, 0.1193242 ** 2, 18.028251 ** 2), (0.2, 5.0)),
     "N-SF11": ((1.73759695, 0.313747346, 1.89878101), (0.013188707, 0.0623068142, 155.23629), (0.37, 2.5)),
+    # --- SCHOTT (catalogue data) ---
+    "N-BAF10": ((1.5851495, 0.143559385, 1.08521269), (0.00926681282, 0.0424489805, 105.613573), (0.35, 2.5)),
+    "N-SF6HT": ((1.77931763, 0.338149866, 2.08734474), (0.0133714182, 0.0617533621, 174.01759), (0.37, 2.5)),
+    "N-SF6": ((1.77931763, 0.338149866, 2.08734474), (0.0133714182, 0.0617533621, 174.01759), (0.37, 2.5)),
+    "N-SF5": ((1.52481889, 0.187085527, 1.42729015), (0.011254756, 0.0588995392, 129.141675), (0.37, 2.5)),
+    "SF5": ((1.46141885, 0.247713019, 0.949995832), (0.0111826126, 0.0508594669, 112.041888), (0.35, 2.5)),
+    "N-SF2": ((1.47343127, 0.163681849, 1.36920899), (0.0109019098, 0.0585683687, 127.404933), (0.365, 2.5)),
+    "SF2": ((1.40301821, 0.231767504, 0.939056586), (0.0105795466, 0.0493226978, 112.405955), (0.35, 2.5)),
+    "N-SSK5": ((1.59222659, 0.103520774, 1.05174016), (0.00920284626, 0.0423530072, 106.927374), (0.35, 2.5)),
+    "LAFN7": ((1.66842615, 0.298512803, 1.0774376), (0.0103159999, 0.0469216348, 82.5078509), (0.35, 2.5)),
+    "N-SK16": ((1.34317774, 0.241144399, 0.994317969), (0.00704687339, 0.0229005, 92.7508526), (0.31, 2.5)),
+    "N-LASF9": ((2.00029547, 0.298926886, 1.80691843), (0.0121426017, 0.0538736236, 156.530829), (0.365, 2.5)),
+    "N-BAK4": ((1.28834642, 0.132817724, 0.945395373), (0.00779980626, 0.0315631177, 105.965875), (0.334, 2.5)),
+    "N-SF10": ((1.62153902, 0.256287842, 1.64447552), (0.0122241457, 0.0595736775, 147.468793), (0.38, 2.5)),
+    "N-LAK22": ((1.14229781, 0.535138441, 1.04088385), (0.00585778594, 0.0198546147, 100.834017), (0.31, 2.5)),
+    "N-LAK10": ((1.72878017, 0.169257825, 1.19386956), (0.00886014635, 0.0363416509, 82.9009069), (0.35, 2.5)),
+    "N-SF8": ((1.55075812, 0.209816918, 1.46205491), (0.0114338344, 0.0582725652, 133.24165), (0.37, 2.5)),
+    "N-SK2": ((1.28189012, 0.257738258, 0.96818604), (0.0072719164, 0.0242823527, 110.377773), (0.31, 2.5)),
+    "N-SF57": ((1.87543831, 0.37375749, 2.30001797), (0.0141749518, 0.0640509927, 177.389795), (0.37, 2.5)),
+    "N-PK52A": ((1.029607, 0.1880506, 0.736488165), (0.00516800155, 0.0166658798, 138.964129), (0.29, 2.5)),
+    # --- OHARA (catalogue data; a negative C means "+|C|" in the published denominator) ---
+    "S-PHM52": ((1.0996655, 0.478125422, 1.13214074), (0.0132718559, -0.000601649685, 130.595472), (0.33, 2.4)),
+    "S-NPH2": ((2.0386951, 0.437269641, 2.96711461), (0.0170796224, 0.0749254813, 174.155354), (0.39, 2.4)),
+    # --- CDGM (catalogue data) ---
+    "H-LAF3B": ((1.66486969, 0.30162248, 1.1973888), (0.00895646712, 0.0350299695, 123.334438), (0.34, 2.4)),
+    "H-ZF52GT": ((0.409982615, 2.37517176, 1.83913582), (0.0621421199, 185.055134, 0.0136093459), (0.37, 2.4)),
+    "H-ZF13": ((1.73521591, 0.316277446, 2.16384634), (0.0131087904, 0.0621421663, 178.845558), (0.37, 2.4)),
+    "H-ZK50": ((0.434311306, 1.10560033, 0.988776159), (-0.00192252587, 0.0147271072, 110.41165), (0.29, 2.4)),
+    "H-F4": ((0.131898794, 1.42441827, 1.21746316), (0.05793195, 0.0106270032, 117.376535), (0.36, 2.4)),
 }
 
-MATERIAL_NAMES = ["Custom"] + list(SELLMEIER)
+POLYNOMIAL: dict[str, tuple[tuple[float, ...], tuple[float, float]]] = {
+    # name: ((A0..A5), valid range [um]);  n^2 = A0 + A1 L^2 + A2 L^-2 + A3 L^-4 + A4 L^-6 + A5 L^-8
+    "E-FD10": ((2.881518, -0.013228312, 0.03145559, 0.0026851666, -0.00022577544, 2.4693268e-05), (0.365, 1.55)),
+    "E-BAF11": ((2.71954649, -0.0100472501, 0.0200301385, 0.000465868302, -7.51633336e-06, 1.77544989e-06), (0.34, 2.4)),
+}
+
+# catalogue n_d (587.56 nm) for the transcription check in the tests
+CATALOG_ND = {
+    "N-BK7": 1.5168, "N-SF11": 1.78472, "N-BAF10": 1.67003, "N-SF6HT": 1.80518, "N-SF6": 1.80518,
+    "N-SF5": 1.67271, "SF5": 1.6727, "N-SF2": 1.64769, "SF2": 1.64769, "N-SSK5": 1.65844, "LAFN7": 1.7495,
+    "N-SK16": 1.62041, "N-LASF9": 1.85025, "N-BAK4": 1.56883, "N-SF10": 1.72828, "N-LAK22": 1.65113,
+    "N-LAK10": 1.72003, "N-SF8": 1.68894, "N-SK2": 1.60738, "N-SF57": 1.84666, "N-PK52A": 1.497,
+    "S-PHM52": 1.618, "S-NPH2": 1.92286, "H-LAF3B": 1.744, "H-ZF52GT": 1.84666, "H-ZF13": 1.78472,
+    "H-ZK50": 1.60738, "H-F4": 1.62005, "E-FD10": 1.72825, "E-BAF11": 1.666718,
+}
+
+MATERIAL_NAMES = ["Custom"] + list(SELLMEIER) + list(POLYNOMIAL)
 
 
 def refractive_index(material: str, wavelength: float, custom_n: float = 1.5) -> float:
-    if material == "Custom" or material not in SELLMEIER:
-        return float(custom_n)
-    B, C, _rng = SELLMEIER[material]
-    L2 = (wavelength * 1e6) ** 2
-    n2 = 1.0 + sum(b * L2 / (L2 - c) for b, c in zip(B, C))
-    return math.sqrt(n2)
+    L = wavelength * 1e6
+    L2 = L * L
+    if material in SELLMEIER:
+        B, C, _rng = SELLMEIER[material]
+        n2 = 1.0 + sum(b * L2 / (L2 - c) for b, c in zip(B, C))
+        return math.sqrt(n2)
+    if material in POLYNOMIAL:
+        A, _rng = POLYNOMIAL[material]
+        n2 = A[0] + A[1] * L2 + A[2] / L2 + A[3] / L2 ** 2 + A[4] / L2 ** 3 + A[5] / L2 ** 4
+        return math.sqrt(n2)
+    return float(custom_n)
+
+
+def valid_range(material: str) -> tuple[float, float] | None:
+    """Valid wavelength range of the dispersion data in micrometres (None = custom)."""
+    if material in SELLMEIER:
+        return SELLMEIER[material][2]
+    if material in POLYNOMIAL:
+        return POLYNOMIAL[material][1]
+    return None
 
 
 def in_valid_range(material: str, wavelength: float) -> bool:
-    if material not in SELLMEIER:
+    rng = valid_range(material)
+    if rng is None:
         return True
-    lo, hi = SELLMEIER[material][2]
+    lo, hi = rng
     return lo <= wavelength * 1e6 <= hi

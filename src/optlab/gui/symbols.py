@@ -117,6 +117,43 @@ def paint_lens(qp: QPainter, c: Component, st: Style, schematic: bool, kind: str
     qp.drawLine(QPointF(-0.2 * t, -0.65 * h), QPointF(-0.2 * t, -0.25 * h))
 
 
+def paint_real_lens(qp: QPainter, c: Component, st: Style, schematic: bool):
+    """Datasheet lens drawn from its real surfaces (uniformly scaled in schematic mode)."""
+    from ..model.components import lens_sag, lens_surfaces
+    radii, thick, _mats = lens_surfaces(c)
+    d = float(c.p("diameter", 0.0254) or 0.0254)
+    half = 0.5 * d
+    for R in radii:
+        if not math.isinf(R) and abs(R) < half:
+            half = 0.98 * abs(R)
+    T = sum(thick)
+    s = 1.0
+    if schematic:  # uniform scale to the schematic size, kept inside the item's schematic box
+        ext = 0.5 * T + max((abs(lens_sag(R, half)) for R in radii), default=0.0)
+        s = min(12.7 / (half * MM), 7.0 / max(ext * MM, 1e-6))
+    xv = [-0.5 * T]
+    for t in thick:
+        xv.append(xv[-1] + t)
+    n = 16
+    ys = [half * (2.0 * k / n - 1.0) for k in range(n + 1)]
+    tints = [None, QColor(150, 175, 205, 120), QColor(120, 150, 190, 120)]
+    for i in range(len(thick)):
+        path = QPainterPath()
+        pts = [QPointF((xv[i] + lens_sag(radii[i], y)) * MM * s, -y * MM * s) for y in ys]
+        pts += [QPointF((xv[i + 1] + lens_sag(radii[i + 1], y)) * MM * s, -y * MM * s) for y in reversed(ys)]
+        path.moveTo(pts[0])
+        for p in pts[1:]:
+            path.lineTo(p)
+        path.closeSubpath()
+        qp.setPen(_pen(st.outline, 0.3))
+        br = path.boundingRect()
+        qp.setBrush(glass_brush(br.left(), br.right(), st) if i == 0 else tints[min(i, 2)])
+        qp.drawPath(path)
+    h = half * MM * s
+    qp.setPen(_pen(QColor(255, 255, 255, 170), 0.5))
+    qp.drawLine(QPointF(xv[0] * MM * s + 0.3, -0.65 * h), QPointF(xv[0] * MM * s + 0.3, -0.25 * h))
+
+
 def paint_cyl(qp, c, st, schematic):
     h = visual_half_height(c, schematic)
     t = max(float(c.p("thickness", 0.004)) * MM, 2.0)
@@ -281,7 +318,9 @@ def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = Tru
     sym = c.ctype.symbol
     r = item_rect(c)
     qp.setRenderHint(QPainter.Antialiasing, True)
-    if sym.startswith("lens_") and sym != "lens_cyl":
+    if sym == "lens_real":
+        paint_real_lens(qp, c, st, schematic)
+    elif sym.startswith("lens_") and sym != "lens_cyl":
         paint_lens(qp, c, st, schematic, sym)
     elif sym == "lens_cyl":
         paint_cyl(qp, c, st, schematic)

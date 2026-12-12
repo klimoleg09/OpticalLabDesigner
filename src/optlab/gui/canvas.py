@@ -23,6 +23,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 MIME_COMPONENT = "application/x-optlab-component"
 MIME_TEMPLATE = "application/x-optlab-template"
+MIME_PART = "application/x-optlab-catalog-part"
 
 Z_TABLE, Z_MECH, Z_OPT, Z_GAUSS, Z_RAYS, Z_MEASURE, Z_TEXT, Z_HANDLE = -100, 0, 100, 200, 300, 400, 500, 1000
 LAYER_Z = {"mechanical": Z_MECH, "optical": Z_OPT, "custom": Z_OPT + 50, "rays": Z_RAYS, "gaussian": Z_GAUSS,
@@ -630,14 +631,18 @@ class LabView(QGraphicsView):
         self.win.show_context_menu(ev.globalPos(), item, self.mapToScene(ev.pos()))
 
     # ----- drag & drop from library -----
+    @staticmethod
+    def _ours(md) -> bool:
+        return md.hasFormat(MIME_COMPONENT) or md.hasFormat(MIME_TEMPLATE) or md.hasFormat(MIME_PART)
+
     def dragEnterEvent(self, ev):
-        if ev.mimeData().hasFormat(MIME_COMPONENT) or ev.mimeData().hasFormat(MIME_TEMPLATE):
+        if self._ours(ev.mimeData()):
             ev.acceptProposedAction()
         else:
             super().dragEnterEvent(ev)
 
     def dragMoveEvent(self, ev):
-        if ev.mimeData().hasFormat(MIME_COMPONENT) or ev.mimeData().hasFormat(MIME_TEMPLATE):
+        if self._ours(ev.mimeData()):
             ev.acceptProposedAction()
         else:
             super().dragMoveEvent(ev)
@@ -645,7 +650,10 @@ class LabView(QGraphicsView):
     def dropEvent(self, ev):
         md = ev.mimeData()
         sp = self.mapToScene(ev.position().toPoint())
-        if md.hasFormat(MIME_COMPONENT):
+        if md.hasFormat(MIME_PART):
+            self.win.add_catalog_part(bytes(md.data(MIME_PART)).decode(), to_world(sp))
+            ev.acceptProposedAction()
+        elif md.hasFormat(MIME_COMPONENT):
             tid = bytes(md.data(MIME_COMPONENT)).decode()
             self.win.add_component_at(tid, to_world(sp))
             ev.acceptProposedAction()

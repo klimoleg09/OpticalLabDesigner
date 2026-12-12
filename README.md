@@ -54,6 +54,18 @@ py -3.12 -m venv .venv
   or along its outgoing beam. Distance constraints with six distinct
   distance definitions (reference point, mount point, centre, surface, along
   the beam, optical path length) and conflict reporting.
+* **Vendor parts catalogue** (dock next to the library, Tools → Find vendor
+  part, Ctrl+Shift+F): 538 Thorlabs parts plus their coated variants
+  (-A/-AB/-B/-C/-D). Covers N-BK7 and UV fused silica plano-convex,
+  plano-concave, bi-convex, bi-concave and meniscus lenses, achromatic
+  doublets (-A/-B/-C), concave mirrors (E02/E03/P01) and flat
+  broadband-dielectric / protected-silver mirrors. Search by part number or
+  text (e.g. `LA1509`, `AC254-100-B`, `plano convex 100`). Each part shows
+  its datasheet values and a link to its product page, and inserts by double
+  click, the Insert button or drag and drop. Lenses are simulated from their
+  real radii, centre thicknesses and glasses (cemented doublets included),
+  with glass dispersion. The catalogue record is saved in the project, and
+  the Properties panel shows it.
 * **Ray tracing**: non-sequential 2-D tracing with reflection, refraction
   (Sellmeier materials), TIR, splitting, partial reflection, polarisation
   (Jones), gratings, apertures and detectors. Supports multiple sources and

@@ -20,6 +20,18 @@
   sheets (N-BK7, N-SF11); I. H. Malitson, *JOSA* 55, 1205 (1965) (fused
   silica); H. H. Li, *J. Phys. Chem. Ref. Data* 9, 161 (1980) (CaF₂);
   I. H. Malitson, *JOSA* 52, 1377 (1962) (sapphire, ordinary ray).
+* Additional glasses (N-BAF10, N-SF6HT, N-SF6, N-SF5, SF5, N-SF2, SF2,
+  N-SSK5, N-LAK22, N-LAK10, N-LASF9, N-BAK4, N-SF10, N-SF8, N-SK2, N-SK16,
+  N-SF57, N-PK52A, LAFN7; S-PHM52, S-NPH2 (Ohara); H-LAF3B, H-ZF52GT,
+  H-ZF13, H-ZK50, H-F4 (CDGM); E-FD10, E-BAF11 (Hoya)): coefficients from
+  the manufacturer catalogues as tabulated by refractiveindex.info,
+  retrieved 2026-12-12. Each reproduces the catalogue n_d to ≤ 5e-6
+  (`tests/test_catalog.py`).
+* Vendor part data: Thorlabs, Inc. public product pages
+  (https://www.thorlabs.com, specification tables), retrieved 2026-12-12.
+  The source page of each family is recorded in its data file and shown in
+  the application. Part numbers and data belong to Thorlabs. This project
+  is not affiliated with Thorlabs. Always check the current product page.
 * Wavelength-to-RGB display colours: piecewise-linear approximation after
   Dan Bruton (display aid only).
 

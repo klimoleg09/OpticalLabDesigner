@@ -149,9 +149,11 @@ class MainWindow(QMainWindow):
         return s
 
     def _build_panels(self):
+        from .catalog_panel import CatalogPanel
         from .panels import LayersPanel, LibraryPanel, PropertiesPanel, ResultsPanel
         from .plots import PlotPanel
         self.library = LibraryPanel(self)
+        self.catalog = CatalogPanel(self)
         self.props = PropertiesPanel(self)
         self.layers_panel = LayersPanel(self)
         self.results = ResultsPanel(self)
@@ -167,6 +169,9 @@ class MainWindow(QMainWindow):
             return d
 
         self.dock_library = dock("Component library", self.library, Qt.LeftDockWidgetArea, "library")
+        self.dock_catalog = dock("Parts catalogue (Thorlabs)", self.catalog, Qt.LeftDockWidgetArea, "catalog")
+        self.tabifyDockWidget(self.dock_library, self.dock_catalog)
+        self.dock_library.raise_()
         self.dock_props = dock("Properties", self.props, Qt.RightDockWidgetArea, "properties")
         self.dock_layers = dock("Layers", self.layers_panel, Qt.RightDockWidgetArea, "layers")
         self.tabifyDockWidget(self.dock_props, self.dock_layers)
@@ -317,11 +322,16 @@ class MainWindow(QMainWindow):
             g.addAction(a)
             mu.addAction(a)
         m.addSeparator()
-        for d in (self.dock_library, self.dock_props, self.dock_layers, self.dock_results, self.dock_plots):
+        for d in (self.dock_library, self.dock_catalog, self.dock_props, self.dock_layers, self.dock_results,
+                  self.dock_plots):
             m.addAction(d.toggleViewAction())
         m = mb.addMenu("&Tools")
         for a in self.tool_actions.values():
             m.addAction(a)
+        m.addSeparator()
+        a = QAction("Find vendor part (Thorlabs)…", self, shortcut="Ctrl+Shift+F")
+        a.triggered.connect(self.show_catalog)
+        m.addAction(a)
         m.addSeparator()
         m.addAction(self.a_snap)
         ms = m.addMenu("Snap targets")
@@ -1039,11 +1049,31 @@ class MainWindow(QMainWindow):
             self.rotate_selection(v, absolute=True)
 
     # ------------------------------------------------------------------ editing commands
-    def add_component_at(self, type_id: str, world_pt, name=None, select=True, **params) -> Component | None:
+    def show_catalog(self):
+        self.dock_catalog.show()
+        self.dock_catalog.raise_()
+        self.catalog.search.setFocus()
+        self.catalog.search.selectAll()
+
+    def add_catalog_part(self, part_no: str, world_pt=None) -> Component | None:
+        """Insert a vendor part with its datasheet values (at the view centre if no point is given)."""
+        from ..catalog import find
+        part = find(part_no)
+        if part is None:
+            self.statusBar().showMessage(f"Unknown part number: {part_no}", 4000)
+            return None
+        tid, prm = part.component()
+        if world_pt is None:
+            world_pt = to_world(self.view.mapToScene(self.view.viewport().rect().center()))
+        return self.add_component_at(tid, world_pt, name=part.part_no, catalog=part.catalog_record(), **prm)
+
+    def add_component_at(self, type_id: str, world_pt, name=None, select=True, catalog=None,
+                         **params) -> Component | None:
         if type_id not in REGISTRY:
             return None
         ct = REGISTRY[type_id]
         c = make_component(type_id, world_pt[0], world_pt[1], 0.0, name, **params)
+        c.catalog = catalog
         # auto-place on a nearby beam: snap onto the chief ray; transmissive parts face along it
         snapped, how = self.snap_point(c.x, c.y, c) if self.scene_model.snap.enabled else ((c.x, c.y), "")
         c.x, c.y = snapped

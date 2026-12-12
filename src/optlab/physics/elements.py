@@ -52,6 +52,10 @@ class Surface:
     arc_sign: float = 1.0       # arc: +1 outward normal = radial outward, -1 = radial inward
     tag: str = ""
     uid: int = -1
+    # solids made of several glasses (cemented doublets): index on the inner side
+    # (against the outward normal) and on the outer side; None = solid default / ambient
+    n_in: Callable[[float], float] | None = None
+    n_out: Callable[[float], float] | None = None
 
     def normal_at(self, p: Vec) -> Vec:
         if self.kind == "seg":
@@ -407,9 +411,11 @@ class RefractiveSolid(Element):
         N = s.normal_at(hit.point)  # outward
         dn = dot(ray.d, N)
         entering = dn < 0
-        n_mat = self.n_of(ray.wavelength)
         n1 = ray.n
-        n2 = n_mat if entering else self.ambient
+        if entering:
+            n2 = (s.n_in or self.n_of)(ray.wavelength)
+        else:
+            n2 = s.n_out(ray.wavelength) if s.n_out is not None else self.ambient
         Np = N if entering else mul(N, -1.0)  # against the ray
         cos_i = -dot(ray.d, Np)
         cos_i = max(-1.0, min(1.0, cos_i))

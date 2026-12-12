@@ -85,6 +85,13 @@ def _selftest(app, MainWindow, argv) -> int:
             lines.append(f"export {ext}: {os.path.getsize(p)} bytes")
         import matplotlib
         lines.append(f"matplotlib backend module ok ({matplotlib.__version__})")
+        from ..catalog import all_parts
+        n_parts = len(all_parts())
+        c = win.add_catalog_part("AC254-100-B", (0.2, 0.2))
+        if n_parts < 500 or c is None or c.catalog is None:
+            raise RuntimeError(f"parts catalogue not available ({n_parts} parts)")
+        win.on_model_changed()
+        lines.append(f"parts catalogue: {n_parts} parts; inserted {c.name} ({c.type_id})")
         win.undo_stack.setClean()
         win.close()
         win.dispose()

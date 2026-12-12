@@ -1,0 +1,19 @@
+# source: https://www.thorlabs.com/1-inch-n-bk7-negative-meniscus-lenses
+# retrieved: 2026-12-12 (product table transcribed by tools; values as published)
+# family: meniscus
+# prefix_title: N-BK7 Negative Meniscus Lens
+# material: N-BK7
+# design_wavelength_nm: 587.6
+# n_design: 1.515 (at 633 nm, as published)
+# clear_aperture: >90% of diameter
+# focal_tolerance: ±1%
+# coating_suffixes: A,B,C
+# note: both radii listed as positive magnitudes (centres of curvature on the same side)
+H:Diameter|Focal Length|Diopter|Radius of Curvature 1|Radius of Curvature 2|Center Thickness|Edge Thickness|Back Focal Length
+LF1822|25.4 mm|-100 mm|-10.0|100.0 mm|33.7 mm|3.0 mm|4.7 mm|-98.7 mm
+LF1547|25.4 mm|-150 mm|-6.7|100.0 mm|43.1 mm|3.0 mm|4.1 mm|-148.0 mm
+LF1097|25.4 mm|-200 mm|-5.0|100.0 mm|50.2 mm|3.0 mm|3.8 mm|-197.3 mm
+LF1015|25.4 mm|-300 mm|-3.3|250.0 mm|95.1 mm|3.0 mm|3.5 mm|-297.8 mm
+LF1544|25.4 mm|-400 mm|-2.5|250.0 mm|112.5 mm|3.0 mm|3.4 mm|-397.0 mm
+LF1988|25.4 mm|-500 mm|-2.0|250.0 mm|126.3 mm|3.0 mm|3.3 mm|-496.3 mm
+LF1141|25.4 mm|-1000 mm|-1.0|500.0 mm|253.2 mm|3.0 mm|3.2 mm|-994.6 mm

@@ -1,0 +1,39 @@
+# source: https://www.thorlabs.com/concave-mirrors-protected-silver-450-nm---20-m
+# retrieved: 2026-12-12 (product table transcribed by tools; values as published)
+# family: concave_mirror
+# prefix_title: Concave Mirror, Protected Silver
+# substrate: N-BK7
+# coating: P01 protected silver, 450 nm - 20 um; Ravg > 97% (450 nm - 2 um), > 95% (2 - 20 um)
+# band_nm: 450-20000
+# reflectance: 0.97
+# clear_aperture: >90% of diameter
+# diameter_from_part: CM127=12.7, CM254=25.4, CM508=50.8, CM750=75.0 (mm)
+H:Focal Length|Center Thickness|Edge Thickness|Radius of Curvature
+CM127-010-P01|9.5 mm|3.0 mm|4.0 mm|19.0 mm
+CM127-012-P01|12.0 mm|3.0 mm|3.8 mm|24.0 mm
+CM127-025-P01|25.0 mm|3.0 mm|3.4 mm|50.0 mm
+CM127-050-P01|50.0 mm|3.0 mm|3.2 mm|100.0 mm
+CM254-019-P01|19.0 mm|6.0 mm|8.1 mm|38.0 mm
+CM254-025-P01|25.0 mm|6.0 mm|7.6 mm|50.0 mm
+CM254-050-P01|50.0 mm|6.0 mm|6.8 mm|100.0 mm
+CM254-075-P01|75.0 mm|6.0 mm|6.5 mm|150.0 mm
+CM254-100-P01|100.0 mm|6.0 mm|6.4 mm|200.0 mm
+CM254-150-P01|150.0 mm|6.0 mm|6.3 mm|300.0 mm
+CM254-200-P01|200.0 mm|6.0 mm|6.2 mm|400.0 mm
+CM254-250-P01|250.0 mm|6.0 mm|6.2 mm|500.0 mm
+CM254-500-P01|500.0 mm|6.0 mm|6.1 mm|1000.0 mm
+CM254-750-P01|750.0 mm|6.0 mm|6.1 mm|1500.0 mm
+CM254-1000-P01|1000.0 mm|6.0 mm|6.0 mm|2000.0 mm
+CM508-038-P01|38.1 mm|9.0 mm|13.3 mm|76.2 mm
+CM508-050-P01|50.0 mm|9.0 mm|12.2 mm|100.0 mm
+CM508-100-P01|100.0 mm|9.0 mm|10.6 mm|200.0 mm
+CM508-150-P01|150.0 mm|9.0 mm|10.1 mm|300.0 mm
+CM508-200-P01|200.0 mm|9.0 mm|9.8 mm|400.0 mm
+CM508-500-P01|500.0 mm|9.0 mm|9.3 mm|1000.0 mm
+CM508-750-P01|750.0 mm|9.0 mm|9.2 mm|1500.0 mm
+CM508-1000-P01|1000.0 mm|9.0 mm|9.2 mm|2000.0 mm
+CM750-056-P01|56.25 mm|12.0 mm|18.4 mm|112.5 mm
+CM750-075-P01|75.0 mm|12.0 mm|16.7 mm|150.0 mm
+CM750-150-P01|150.0 mm|12.0 mm|14.3 mm|300.0 mm
+CM750-200-P01|200.0 mm|12.0 mm|13.7 mm|400.0 mm
+CM750-500-P01|500.0 mm|12.0 mm|12.7 mm|1000.0 mm
