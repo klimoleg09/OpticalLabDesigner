@@ -10,6 +10,7 @@ Orientation reminders (see ARCHITECTURE.md):
 """
 from __future__ import annotations
 
+from . import components as _components  # noqa: F401  (registers the component types)
 from .component import make_component
 from .scene import DistanceConstraint, Scene, new_id
 

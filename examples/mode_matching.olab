@@ -1,0 +1,294 @@
+{
+ "format": "optlab-project",
+ "format_version": 2,
+ "app_version": "0.1.0",
+ "saved": "2026-12-12T20:18:59",
+ "scene": {
+  "components": [
+   {
+    "id": "c_99c0167ce9",
+    "type": "laser",
+    "name": "Laser 1064 nm",
+    "x": 0.05,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "wavelength": 1.064e-06,
+     "power": 1.0,
+     "polarization": 0.0,
+     "n_rays": 7,
+     "w0": 0.0004,
+     "waist_pos": 0.0,
+     "M2": 1.0,
+     "astigmatic": false,
+     "w0_s": 0.0005,
+     "waist_pos_s": 0.0,
+     "M2_s": 1.0,
+     "body_length": 0.25,
+     "body_width": 0.06
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 1,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_03d85ed862",
+    "type": "thin_lens_pos",
+    "name": "MM lens 1",
+    "x": 0.3,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.1,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 2,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_4465cc70ca",
+    "type": "thin_lens_pos",
+    "name": "MM lens 2",
+    "x": 0.5,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.2,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 3,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_e3fd9745b3",
+    "type": "linear_cavity",
+    "name": "Cavity",
+    "x": 0.8,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "length": 0.1,
+     "R1": 0.15,
+     "R2": 0.15,
+     "refl1": 0.99,
+     "refl2": 0.99,
+     "extra_loss": 0.0,
+     "n_intra": 1.0,
+     "design_wavelength": 1.064e-06,
+     "substrate_lens": true,
+     "n_sub": 1.45,
+     "t_sub": 0.00635,
+     "diameter": 0.0127
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 4,
+    "height": 0.075,
+    "notes": ""
+   }
+  ],
+  "layers": [
+   {
+    "id": "table",
+    "name": "Optical table",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "mechanical",
+    "name": "Mechanical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "optical",
+    "name": "Optical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "rays",
+    "name": "Optical rays",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "gaussian",
+    "name": "Gaussian beam envelopes",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "measure",
+    "name": "Measurement annotations",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "text",
+    "name": "Text and labels",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "custom",
+    "name": "Custom graphical elements",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   }
+  ],
+  "constraints": [],
+  "dimensions": [],
+  "texts": [],
+  "ref_points": [],
+  "table": {
+   "enabled": true,
+   "style": "optical_table",
+   "hole_spacing": 0.025,
+   "hole_diameter": 0.006,
+   "width": 1.2,
+   "height": 0.9,
+   "origin_x": 0.0,
+   "origin_y": 0.0,
+   "first_hole_offset": 0.0125,
+   "show_holes": true,
+   "hole_opacity": 0.85,
+   "show_grid": false,
+   "major_grid": 0.1,
+   "minor_grid": 0.025,
+   "show_axes": true,
+   "background": "#f4f4f2",
+   "table_color": "#5b6066"
+  },
+  "snap": {
+   "enabled": true,
+   "holes": true,
+   "grid": false,
+   "beam": true,
+   "components": false,
+   "axes": false,
+   "points": true,
+   "snap_point": "mount",
+   "tolerance_px": 12.0,
+   "angle_step": 15.0
+  },
+  "sim": {
+   "auto": true,
+   "rays": true,
+   "multi_ray": false,
+   "gaussian": true,
+   "gaussian_scale": 5.0,
+   "gaussian_sagittal": false,
+   "show_waists": true,
+   "show_arrows": true,
+   "intensity": false,
+   "beam_opacity": 0.85,
+   "beam_width_px": 1.6,
+   "ir_color": "#d03030",
+   "uv_color": "#8a3cc8",
+   "max_interactions": 250,
+   "max_segments": 20000,
+   "min_relative_power": 1e-06,
+   "show_cavity_modes": true,
+   "show_radius_labels": false
+  },
+  "view": {
+   "cx": 0.6,
+   "cy": 0.45,
+   "scale": 0.8,
+   "units": "mm",
+   "decimals": 3,
+   "representation": "schematic",
+   "theme": "light"
+  },
+  "optimization": {},
+  "inventory": [
+   0.03,
+   0.04,
+   0.05,
+   0.075,
+   0.1,
+   0.125,
+   0.15,
+   0.2,
+   0.25,
+   0.3,
+   0.4,
+   0.5,
+   0.75,
+   1.0
+  ],
+  "measurements": {},
+  "templates": [],
+  "metadata": {
+   "title": "Two-lens mode matching into a linear cavity",
+   "description": "Use Analysis → Optimise mode matching to find lens positions (or inventory focal lengths)."
+  }
+ }
+}

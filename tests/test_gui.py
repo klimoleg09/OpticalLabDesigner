@@ -126,6 +126,16 @@ def test_properties_panel_builds_for_every_type(win):
     win.set_units("mm")
 
 
+def test_switch_project_with_selection(win):
+    """Regression: replacing the scene while items are selected must not query removed components."""
+    win.open_example("telescope")
+    win.select_all()
+    win.open_example("folded_path")
+    win.select_all()
+    win.new_project()
+    assert not win.items
+
+
 def test_gaussian_toggle_and_scale(win):
     win.open_example("single_lens")
     win.a_gauss.setChecked(False)

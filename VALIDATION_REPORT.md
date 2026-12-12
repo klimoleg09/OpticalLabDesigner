@@ -1,0 +1,39 @@
+# Validation report
+
+Executed on 2026-12-12 (Windows 10, Python 3.12.10, PySide6 6.12.1, NumPy 2.5.5, SciPy 1.18.1):
+
+```
+.venv\Scripts\python.exe -m pytest -q      ->  85 passed in 13.25 s (0 skipped, 0 failed)
+dist\OpticalLabDesigner\OpticalLabDesigner.exe --selftest   ->  SELFTEST PASSED
+```
+
+Only the tests listed here were executed. Tolerances are defined in
+`tests/conftest.py`: exact 1e-12, numeric 1e-9, geometric 1e-9 m, integrals 1e-6.
+
+| file | what is verified against what |
+|---|---|
+| `test_geometric.py` (15) | free propagation; law of reflection (4 angles); mirror rotation doubles the deflection; Snell lateral shift of a window (closed form); thin-lens focus of parallel rays; nearest hit independent of insertion order; beam-splitter power; aperture clipping; ring-loop detection; PBS + λ/2 power split (Malus); TIR in a right-angle prism; grating equation |
+| `test_gaussian.py` (13) | Rayleigh range / w(z); q vs. free-space ABCD; reduced q in a medium; thin-lens waist formula; exact 4f imaging; telescope in a scene; folded path = unfolded path; tilted-mirror astigmatism (matrix and scene); thick plano-convex EFL vs. analytic matrix; unit conversion; M² embedded Gaussian; w/R round trip |
+| `test_resonator_overlap.py` (15) | two-mirror cavities vs. closed-form Kogelnik/Siegman (5 parameter sets incl. flat and convex mirrors); symmetric waist position; unstable detection; finesse/linewidth vs. Airy formula; bow-tie astigmatism and self-consistency; overlap = 1 for identical beams; size, curvature, offset, tilt closed forms; numeric integration agreement; invariance under common propagation |
+| `test_package_regression.py` (8) | reference package: FPI eigenmode identical at 588/1178 nm; OPO round trip and eigenmodes; external propagation pipeline (max rel. dev. < 1e-9); knife-edge fits reproduce the package's own CSV results (rel. 1e-6 / 1e-4); crystal-index discrepancy documented |
+| `test_review_fixes.py` (6) | regressions for the independent physics review: mirror power in a medium (C = −2n/R); sign of Fresnel/TIR reflection at curved surfaces; Coddington tilted-lens values; tilted-lens rays agree with the Gaussian matrix; substrate lens applied to the misalignment ray |
+| `test_model.py` (15) | all component types build; save/load and inf serialisation; validation and v1→v2 migration; constraints (ref, conflict, along-beam); distance modes differ; relative placement; mode matching bounded in [0,1]; optimiser ≥ brute-force grid optimum − 1e-3; coincident thin elements; discrete inventory search; seeded Monte Carlo; caustic fit recovers parameters |
+| `test_gui.py` (13, offscreen) | add/undo/redo; move/rotate/copy/paste/delete; 5 examples open and export PNG/SVG/PDF; PNG size and transparency; save/load through the window; constraint follows on move; properties panel for every type and all units; project switch with selection; Gaussian toggle and scale |
+
+## Independent review
+
+A separate read-only review agent checked the physics core. It confirmed:
+ABCD/Gaussian conventions, overlap against numerical integration (1e-15),
+resonator eigenmode/Gouy/finesse, Snell/Fresnel/grating and the component
+geometry. It found three bugs: the factor n in mirror power, the sign of
+reflection at curved refracting surfaces, and the substrate lens not being
+applied to the misalignment. It also found an inconsistent tilted-thin-lens
+model. All four were fixed and covered by `test_review_fixes.py`.
+
+## Not validated
+
+These features are implemented but not covered by tests: interactive
+drag/snap behaviour with a real mouse, the PDF/SVG visual appearance, the
+optimiser and tolerance dialogs (their backends are tested), knife-edge
+import via the dialog (the adapter is tested), and crash recovery after a
+real crash.

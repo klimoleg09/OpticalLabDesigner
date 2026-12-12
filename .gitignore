@@ -7,3 +7,6 @@ dist/
 .pytest_cache/
 tests/_out/
 *.autosave.json
+build_log.txt
+build_err.txt
+*.spec

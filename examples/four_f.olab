@@ -1,0 +1,275 @@
+{
+ "format": "optlab-project",
+ "format_version": 2,
+ "app_version": "0.1.0",
+ "saved": "2026-12-12T20:18:59",
+ "scene": {
+  "components": [
+   {
+    "id": "c_ef90768120",
+    "type": "point_source",
+    "name": "Object point",
+    "x": 0.2,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "wavelength": 5.32e-07,
+     "power": 1.0,
+     "fan_angle": 4.0,
+     "n_rays": 9,
+     "polarization": 0.0
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 1,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_0b651e0e3c",
+    "type": "thin_lens_pos",
+    "name": "L1 f=100",
+    "x": 0.3,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.1,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 2,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_9e1dfef278",
+    "type": "thin_lens_pos",
+    "name": "L2 f=100",
+    "x": 0.5,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.1,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 3,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_8fe924bfad",
+    "type": "screen",
+    "name": "Image plane",
+    "x": 0.6,
+    "y": 0.4625,
+    "angle": 0,
+    "params": {
+     "outer": 0.05
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 4,
+    "height": 0.075,
+    "notes": ""
+   }
+  ],
+  "layers": [
+   {
+    "id": "table",
+    "name": "Optical table",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "mechanical",
+    "name": "Mechanical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "optical",
+    "name": "Optical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "rays",
+    "name": "Optical rays",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "gaussian",
+    "name": "Gaussian beam envelopes",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "measure",
+    "name": "Measurement annotations",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "text",
+    "name": "Text and labels",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "custom",
+    "name": "Custom graphical elements",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   }
+  ],
+  "constraints": [],
+  "dimensions": [],
+  "texts": [],
+  "ref_points": [],
+  "table": {
+   "enabled": true,
+   "style": "optical_table",
+   "hole_spacing": 0.025,
+   "hole_diameter": 0.006,
+   "width": 1.2,
+   "height": 0.9,
+   "origin_x": 0.0,
+   "origin_y": 0.0,
+   "first_hole_offset": 0.0125,
+   "show_holes": true,
+   "hole_opacity": 0.85,
+   "show_grid": false,
+   "major_grid": 0.1,
+   "minor_grid": 0.025,
+   "show_axes": true,
+   "background": "#f4f4f2",
+   "table_color": "#5b6066"
+  },
+  "snap": {
+   "enabled": true,
+   "holes": true,
+   "grid": false,
+   "beam": true,
+   "components": false,
+   "axes": false,
+   "points": true,
+   "snap_point": "mount",
+   "tolerance_px": 12.0,
+   "angle_step": 15.0
+  },
+  "sim": {
+   "auto": true,
+   "rays": true,
+   "multi_ray": true,
+   "gaussian": false,
+   "gaussian_scale": 1.0,
+   "gaussian_sagittal": false,
+   "show_waists": true,
+   "show_arrows": true,
+   "intensity": false,
+   "beam_opacity": 0.85,
+   "beam_width_px": 1.6,
+   "ir_color": "#d03030",
+   "uv_color": "#8a3cc8",
+   "max_interactions": 250,
+   "max_segments": 20000,
+   "min_relative_power": 1e-06,
+   "show_cavity_modes": true,
+   "show_radius_labels": false
+  },
+  "view": {
+   "cx": 0.6,
+   "cy": 0.45,
+   "scale": 0.8,
+   "units": "mm",
+   "decimals": 3,
+   "representation": "schematic",
+   "theme": "light"
+  },
+  "optimization": {},
+  "inventory": [
+   0.03,
+   0.04,
+   0.05,
+   0.075,
+   0.1,
+   0.125,
+   0.15,
+   0.2,
+   0.25,
+   0.3,
+   0.4,
+   0.5,
+   0.75,
+   1.0
+  ],
+  "measurements": {},
+  "templates": [],
+  "metadata": {
+   "title": "4f imaging system",
+   "description": "Object plane (iris) imaged 1:1 by two f = 100 mm lenses."
+  }
+ }
+}

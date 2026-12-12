@@ -1,0 +1,616 @@
+{
+ "format": "optlab-project",
+ "format_version": 2,
+ "app_version": "0.1.0",
+ "saved": "2026-12-12T20:18:59",
+ "scene": {
+  "components": [
+   {
+    "id": "c_a3fd4179d5",
+    "type": "laser",
+    "name": "Laser 1064 nm",
+    "x": 0.1,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "wavelength": 1.064e-06,
+     "power": 1.0,
+     "polarization": 0.0,
+     "n_rays": 7,
+     "w0": 0.00035,
+     "waist_pos": 0.0,
+     "M2": 1.0,
+     "astigmatic": false,
+     "w0_s": 0.0005,
+     "waist_pos_s": 0.0,
+     "M2_s": 1.0,
+     "body_length": 0.25,
+     "body_width": 0.06
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 1,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_fed8a8a673",
+    "type": "isolator",
+    "name": "Isolator",
+    "x": 0.3,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "transmission": 0.9,
+     "isolation_db": 40.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 2,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_9b8267632b",
+    "type": "hwp",
+    "name": "λ/2",
+    "x": 0.38,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "axis_angle": 10.0,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 3,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_e092b72055",
+    "type": "pbs",
+    "name": "PBS",
+    "x": 0.4625,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "extinction": 1000.0,
+     "size": 0.0127,
+     "glass": true,
+     "material": "N-BK7",
+     "n_custom": 1.5
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 4,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_6f13b07eea",
+    "type": "beam_dump",
+    "name": "Dump",
+    "x": 0.4625,
+    "y": 0.3,
+    "angle": 90,
+    "params": {
+     "outer": 0.05
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 5,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_a118384e5a",
+    "type": "thin_lens_pos",
+    "name": "Tele L1 f=50",
+    "x": 0.55,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.05,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 6,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_8dfec2fc4e",
+    "type": "thin_lens_pos",
+    "name": "Tele L2 f=100",
+    "x": 0.7,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "focal_length": 0.1,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 7,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_62c8703292",
+    "type": "plane_mirror",
+    "name": "M1",
+    "x": 0.9625,
+    "y": 0.1625,
+    "angle": 135,
+    "params": {
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.006
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 8,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_ff65ad5efd",
+    "type": "plane_mirror",
+    "name": "M2",
+    "x": 0.9625,
+    "y": 0.5125,
+    "angle": 45,
+    "params": {
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.006
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 9,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_a0e0b923f1",
+    "type": "thin_lens_pos",
+    "name": "MM lens f=300",
+    "x": 0.8,
+    "y": 0.5125,
+    "angle": 180,
+    "params": {
+     "focal_length": 0.3,
+     "transmission": 1.0,
+     "diameter": 0.0254,
+     "clear_aperture": 0.0,
+     "thickness": 0.004
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 10,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_e5c7970351",
+    "type": "fabry_perot",
+    "name": "FP cavity",
+    "x": 0.45,
+    "y": 0.5125,
+    "angle": 180,
+    "params": {
+     "length": 0.1,
+     "R1": 0.25,
+     "R2": 0.25,
+     "refl1": 0.99,
+     "refl2": 0.99,
+     "extra_loss": 0.0,
+     "n_intra": 1.0,
+     "design_wavelength": 1.064e-06,
+     "substrate_lens": true,
+     "n_sub": 1.45,
+     "t_sub": 0.00635,
+     "diameter": 0.0127
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 11,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_69cef50d0e",
+    "type": "photodiode",
+    "name": "Trans. PD",
+    "x": 0.25,
+    "y": 0.5125,
+    "angle": 180,
+    "params": {
+     "outer": 0.01
+    },
+    "layer": "optical",
+    "locked": false,
+    "visible": true,
+    "simulate": true,
+    "show_label": true,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 12,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_8cdfcd76e7",
+    "type": "post_holder",
+    "name": "Post",
+    "x": 0.3,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "width": 0.03,
+     "depth": 0.03
+    },
+    "layer": "mechanical",
+    "locked": false,
+    "visible": true,
+    "simulate": false,
+    "show_label": false,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 13,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_714cf8cd30",
+    "type": "post_holder",
+    "name": "Post",
+    "x": 0.4625,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "width": 0.03,
+     "depth": 0.03
+    },
+    "layer": "mechanical",
+    "locked": false,
+    "visible": true,
+    "simulate": false,
+    "show_label": false,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 14,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_ec629b2b35",
+    "type": "post_holder",
+    "name": "Post",
+    "x": 0.9625,
+    "y": 0.1625,
+    "angle": 0,
+    "params": {
+     "width": 0.03,
+     "depth": 0.03
+    },
+    "layer": "mechanical",
+    "locked": false,
+    "visible": true,
+    "simulate": false,
+    "show_label": false,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 15,
+    "height": 0.075,
+    "notes": ""
+   },
+   {
+    "id": "c_197e544489",
+    "type": "post_holder",
+    "name": "Post",
+    "x": 0.9625,
+    "y": 0.5125,
+    "angle": 0,
+    "params": {
+     "width": 0.03,
+     "depth": 0.03
+    },
+    "layer": "mechanical",
+    "locked": false,
+    "visible": true,
+    "simulate": false,
+    "show_label": false,
+    "label_offset": [
+     0.0,
+     -0.03
+    ],
+    "mount_offset": null,
+    "group": null,
+    "z": 16,
+    "height": 0.075,
+    "notes": ""
+   }
+  ],
+  "layers": [
+   {
+    "id": "table",
+    "name": "Optical table",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "mechanical",
+    "name": "Mechanical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "optical",
+    "name": "Optical components",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "rays",
+    "name": "Optical rays",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "gaussian",
+    "name": "Gaussian beam envelopes",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "measure",
+    "name": "Measurement annotations",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "text",
+    "name": "Text and labels",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   },
+   {
+    "id": "custom",
+    "name": "Custom graphical elements",
+    "visible": true,
+    "locked": false,
+    "export": true,
+    "opacity": 1.0
+   }
+  ],
+  "constraints": [],
+  "dimensions": [],
+  "texts": [],
+  "ref_points": [],
+  "table": {
+   "enabled": true,
+   "style": "optical_table",
+   "hole_spacing": 0.025,
+   "hole_diameter": 0.006,
+   "width": 1.2,
+   "height": 0.9,
+   "origin_x": 0.0,
+   "origin_y": 0.0,
+   "first_hole_offset": 0.0125,
+   "show_holes": true,
+   "hole_opacity": 0.85,
+   "show_grid": false,
+   "major_grid": 0.1,
+   "minor_grid": 0.025,
+   "show_axes": true,
+   "background": "#f4f4f2",
+   "table_color": "#5b6066"
+  },
+  "snap": {
+   "enabled": true,
+   "holes": true,
+   "grid": false,
+   "beam": true,
+   "components": false,
+   "axes": false,
+   "points": true,
+   "snap_point": "mount",
+   "tolerance_px": 12.0,
+   "angle_step": 15.0
+  },
+  "sim": {
+   "auto": true,
+   "rays": true,
+   "multi_ray": false,
+   "gaussian": true,
+   "gaussian_scale": 4.0,
+   "gaussian_sagittal": false,
+   "show_waists": true,
+   "show_arrows": true,
+   "intensity": false,
+   "beam_opacity": 0.85,
+   "beam_width_px": 1.6,
+   "ir_color": "#d03030",
+   "uv_color": "#8a3cc8",
+   "max_interactions": 250,
+   "max_segments": 20000,
+   "min_relative_power": 1e-06,
+   "show_cavity_modes": true,
+   "show_radius_labels": false
+  },
+  "view": {
+   "cx": 0.6,
+   "cy": 0.45,
+   "scale": 0.8,
+   "units": "mm",
+   "decimals": 3,
+   "representation": "schematic",
+   "theme": "light"
+  },
+  "optimization": {},
+  "inventory": [
+   0.03,
+   0.04,
+   0.05,
+   0.075,
+   0.1,
+   0.125,
+   0.15,
+   0.2,
+   0.25,
+   0.3,
+   0.4,
+   0.5,
+   0.75,
+   1.0
+  ],
+  "measurements": {},
+  "templates": [],
+  "metadata": {
+   "title": "Full optical table",
+   "description": "Laser, isolator, power control (HWP + PBS), telescope, fold mirrors, mode matching into a Fabry–Pérot cavity, monitor photodiode and beam dump."
+  }
+ }
+}

@@ -1488,10 +1488,13 @@ class MainWindow(QMainWindow):
         return r == QMessageBox.Discard
 
     def set_scene(self, scene: Scene, path: str | None):
-        self.scene_model = scene
-        self.path = path
+        self._selection_guard = True
+        self.lab.clearSelection()
+        self._selection_guard = False
         for it in list(self.items.values()) + list(self.labels.values()) + list(self.dim_items.values()) + list(self.text_items.values()):
             self.lab.removeItem(it)
+        self.scene_model = scene
+        self.path = path
         self.items.clear()
         self.labels.clear()
         self.dim_items.clear()

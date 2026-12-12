@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         app.setWindowIcon(QIcon(icon_path))
     sys.excepthook = _excepthook
     from .main_window import MainWindow
+    if "--selftest" in argv:
+        return _selftest(app, MainWindow, argv)
     path = next((a for a in argv[1:] if not a.startswith("-")), None)
     win = MainWindow()
     if path and os.path.exists(path):
@@ -47,6 +49,52 @@ def main(argv: list[str] | None = None) -> int:
             win.open_example(key)
     win.show()
     return app.exec()
+
+
+def _selftest(app, MainWindow, argv) -> int:
+    """Open every example, simulate, optimise briefly, export PNG/SVG/PDF; write a report.
+
+    ``--selftest <report.txt>`` - used to verify the frozen executable."""
+    import tempfile
+    i = argv.index("--selftest")
+    report = argv[i + 1] if i + 1 < len(argv) else os.path.join(tempfile.gettempdir(), "optlab_selftest.txt")
+    lines = []
+    ok = True
+    try:
+        from ..model import optimize as O
+        from ..model.examples import EXAMPLES
+        from .dialogs import export_image, setup_bounds
+        win = MainWindow(restore_prompt=False)
+        win.show()
+        out_dir = tempfile.mkdtemp(prefix="optlab_selftest_")
+        for key in EXAMPLES:
+            win.open_example(key)
+            app.processEvents()
+            n = len(win.result.trace.segments)
+            lines.append(f"example {key}: {n} segments, {len(win.result.warnings)} warnings")
+        win.open_example("mode_matching")
+        cav = next(c.id for c in win.scene_model.components.values() if c.ctype.is_cavity)
+        lens = [c.id for c in win.scene_model.components.values() if c.type_id == "thin_lens_pos"]
+        vs = [O.OptVariable(cid, "axial", lower=-0.05, upper=0.05) for cid in lens]
+        res = O.optimise(win.scene_model.clone(), vs, O.OptSettings(cav, maxiter=8, popsize=6))
+        lines.append(f"optimiser: eta {res.eta0:.4f} -> {res.eta_best:.4f}")
+        r = setup_bounds(win)
+        for ext in ("png", "svg", "pdf"):
+            p = os.path.join(out_dir, f"selftest.{ext}")
+            export_image(win, p, r, width_px=1200 if ext == "png" else None)
+            lines.append(f"export {ext}: {os.path.getsize(p)} bytes")
+        import matplotlib
+        lines.append(f"matplotlib backend module ok ({matplotlib.__version__})")
+        win.undo_stack.setClean()
+        win.close()
+        win.dispose()
+    except Exception:
+        ok = False
+        lines.append(traceback.format_exc())
+    lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
+    with open(report, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -180,6 +180,7 @@ class ComponentItem(QGraphicsItem):
         super().__init__()
         self.win = win
         self.cid = comp.id
+        self._last = comp
         self.setFlags(QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable |
                       QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
@@ -188,7 +189,11 @@ class ComponentItem(QGraphicsItem):
 
     @property
     def comp(self) -> Component:
-        return self.win.scene_model.components[self.cid]
+        c = self.win.scene_model.components.get(self.cid)
+        if c is None:  # being removed (model already changed): use the last known state
+            return self._last
+        self._last = c
+        return c
 
     def sync(self):
         c = self.comp
