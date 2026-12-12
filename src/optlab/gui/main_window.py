@@ -1276,7 +1276,7 @@ class MainWindow(QMainWindow):
         else:
             self.rays_item.hide()
         if res.gaussian is not None and not self.layer_hidden("gaussian"):
-            b, g = gaussian_batches(res, sim, res.overlays)
+            b, g = gaussian_batches(res, sim, res.overlays, self.canvas_dark())
             self.gauss_item.set_batches(b, g)
             self.gauss_item.show()
         else:

@@ -13,6 +13,7 @@ from PySide6.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPa
                            QRadialGradient)
 
 from ..model.component import Component
+from . import artwork as art
 
 MM = 1000.0
 
@@ -258,9 +259,11 @@ def paint_cube(qp, c, st, schematic, pol: bool):
     qp.drawRect(r)
     qp.setPen(_pen(QColor("#16a085") if not pol else QColor("#8e44ad"), 0.8))
     qp.drawLine(QPointF(-s / 2, s / 2), QPointF(s / 2, -s / 2))
-    if pol:
-        qp.setPen(_pen(st.outline, 0.25))
-        qp.drawText(QRectF(-s / 2, s / 2 - s * 0.45, s * 0.5, s * 0.4), Qt.AlignCenter, "P")
+    if pol:   # polarising coating: tick marks along the hypotenuse
+        qp.setPen(_pen(QColor("#8e44ad"), 0.35))
+        for k in (-0.3, -0.1, 0.1, 0.3):
+            p = QPointF(k * s, -k * s)
+            qp.drawLine(p + QPointF(-0.06 * s, -0.06 * s), p + QPointF(0.06 * s, 0.06 * s))
 
 
 def paint_plate(qp, c, st, schematic, color: QColor, stripes: bool = False, label: str = ""):
@@ -324,29 +327,51 @@ def paint_mount_underlay(qp: QPainter, c: Component, st: Style) -> None:
     no influence on the optical model."""
     if c.ctype.category not in MOUNTED_CATEGORIES:
         return
+    sym = c.ctype.symbol
     r = item_rect(c)
+    h = max(r.height() / 2, 6.35)
     mx, my = c.effective_mount_offset()
     mp = QPointF(mx * MM, -my * MM)
-    h = max(r.height(), 12.7)
-    w = max(10.0, min(18.0, h * 0.55))
-    body = QRectF(-w / 2, -h / 2 - 3.0, w, h + 6.0)
-    col = QColor("#3b4148") if not st.dark else QColor("#59616a")
-    g = QLinearGradient(body.topLeft(), body.topRight())
-    g.setColorAt(0.0, col.lighter(125))
-    g.setColorAt(0.5, col)
-    g.setColorAt(1.0, col.darker(120))
+    body_col = QColor("#30363d") if not st.dark else QColor("#4a525b")
     qp.save()
-    qp.setPen(QPen(col.darker(150), 0.3))
-    qp.setBrush(QBrush(g))
-    qp.drawRoundedRect(body.translated(-w * 0.15, 0), 1.2, 1.2)
-    # adjuster knobs
-    qp.setBrush(QColor("#9aa2aa"))
-    for y in (body.top() + 2.2, body.bottom() - 2.2):
-        qp.drawEllipse(QPointF(body.left() - w * 0.15 - 1.2, y), 1.6, 1.6)
-    # post footprint (Ø12.7 mm) at the mount point
-    qp.setBrush(QColor(170, 176, 182, 200))
+    # post-holder foot (Ø 25 mm) under the mount point
+    g = QRadialGradient(mp + QPointF(-3, -3), 14)
+    g.setColorAt(0, QColor(214, 219, 224, 230))
+    g.setColorAt(1, QColor(150, 157, 164, 230))
     qp.setPen(QPen(QColor("#6b737b"), 0.3))
+    qp.setBrush(QBrush(g))
+    qp.drawEllipse(mp, 12.5, 12.5)
+    qp.setBrush(QColor(120, 127, 134, 230))
     qp.drawEllipse(mp, 6.35, 6.35)
+
+    def plate(rect: QRectF):
+        gg = QLinearGradient(rect.left(), 0, rect.right(), 0)
+        gg.setColorAt(0.0, body_col.lighter(135))
+        gg.setColorAt(0.45, body_col)
+        gg.setColorAt(1.0, body_col.darker(125))
+        qp.setPen(QPen(body_col.darker(160), 0.3))
+        qp.setBrush(QBrush(gg))
+        qp.drawRoundedRect(rect, 1.0, 1.0)
+
+    if sym.startswith("mirror") or sym == "plate_bs":
+        # kinematic mount: front plate around the optic, back plate with two adjusters
+        front = QRectF(r.left() - 1.0, -h - 3.5, r.width() + 2.0, 2 * h + 7.0)
+        back = QRectF(front.left() - 6.0, front.top(), 5.0, front.height())
+        plate(back)
+        plate(front)
+        qp.setPen(QPen(QColor("#5b636b"), 0.3))
+        qp.setBrush(QColor("#a7afb7"))
+        for y in (front.top() + 3.0, front.bottom() - 3.0):
+            qp.drawRoundedRect(QRectF(back.left() - 7.0, y - 1.6, 7.0, 3.2), 0.8, 0.8)
+    elif sym in ("cube_bs", "pbs"):
+        plate(r.adjusted(-3.0, -3.0, 3.0, 3.0))
+    else:
+        # lens / wave-plate holder: a plate framing the optic, which shows through its aperture
+        t = max(6.0, min(12.0, r.width() + 4.0))
+        plate(QRectF(r.center().x() - t / 2, -h - 4.0, t, 2 * h + 8.0))
+        qp.setPen(QPen(QColor(0, 0, 0, 90), 0.25))
+        qp.setBrush(QColor(20, 24, 28, 140))
+        qp.drawRect(QRectF(r.center().x() - t / 2 + 0.8, -h - 0.4, t - 1.6, 2 * h + 0.8))
     qp.restore()
 
 
@@ -368,31 +393,19 @@ def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = Tru
     elif sym == "grating":
         paint_grating(qp, c, st, schematic)
     elif sym == "laser":
-        paint_box(qp, r, st, st.body, "LASER")
-        wl = float(c.p("wavelength", 1064e-9))
         from ..units import wavelength_to_rgb
-        col = QColor(*wavelength_to_rgb(wl))
-        qp.setPen(Qt.NoPen)
-        qp.setBrush(col)
-        qp.drawRect(QRectF(r.left() + 0.06 * r.width(), r.top() + 0.12 * r.height(), 0.88 * r.width(), 0.08 * r.height()))
-        qp.setBrush(QColor("#111"))
-        qp.drawRect(QRectF(-3.0, -2.5, 3.0, 5.0))
-        qp.setBrush(col)
-        qp.drawEllipse(QPointF(-0.4, 0), 1.2, 1.2)
-    elif sym in ("beam_source", "point_source"):
-        paint_box(qp, r, st, QColor("#3d4c58"), "S" if sym == "beam_source" else "")
-        if sym == "point_source":
-            gr = QRadialGradient(0, 0, r.width() / 2)
-            gr.setColorAt(0, QColor("#fff7b0"))
-            gr.setColorAt(1, QColor("#e8a33d"))
-            qp.setBrush(gr)
-            qp.drawEllipse(QPointF(0, 0), r.width() / 3, r.width() / 3)
+        wl = float(c.p("wavelength", 1064e-9))
+        art.paint_laser(qp, r, QColor(*wavelength_to_rgb(wl)), wl * 1e9)
+    elif sym == "beam_source":
+        from ..units import wavelength_to_rgb
+        art.paint_beam_source(qp, r, QColor(*wavelength_to_rgb(float(c.p("wavelength", 1064e-9)))), c.type_id)
+    elif sym == "point_source":
+        from ..units import wavelength_to_rgb
+        art.paint_point_source(qp, r, QColor(*wavelength_to_rgb(float(c.p("wavelength", 633e-9)))))
     elif sym == "fiber_out":
-        paint_box(qp, r, st, QColor("#556b2f"), "FC")
-        qp.setPen(_pen(QColor("#e8a33d"), 0.8))
-        qp.drawLine(QPointF(r.left(), 0), QPointF(r.left() - 8, 3))
+        art.paint_fiber_output(qp, r)
     elif sym == "fiber":
-        qp.setPen(_pen(QColor("#e8a33d"), 1.2))
+        qp.setPen(_pen(QColor("#f08a24"), 1.2))
         qp.setBrush(Qt.NoBrush)
         p = QPainterPath(QPointF(r.left(), 0))
         p.cubicTo(r.left() + r.width() / 3, -r.height() / 2, r.left() + 2 * r.width() / 3, r.height() / 2, r.right(), 0)
@@ -405,18 +418,16 @@ def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = Tru
         paint_plate(qp, c, st, schematic, QColor("#27ae60"), label="λ/4")
     elif sym == "polarizer":
         paint_plate(qp, c, st, schematic, QColor("#7f8c8d"), stripes=True)
-    elif sym in ("faraday", "isolator", "aom", "eom", "objective"):
-        lbl = {"faraday": "FR", "isolator": "ISO", "aom": "AOM", "eom": "EOM", "objective": "OBJ"}[sym]
-        fill = {"faraday": QColor("#6c3483"), "isolator": QColor("#1f618d"), "aom": QColor("#7d6608"),
-                "eom": QColor("#117864"), "objective": QColor("#4d5656")}[sym]
-        paint_box(qp, r, st, fill, lbl)
-        qp.setPen(_pen(QColor(255, 255, 255, 160), 0.3))
-        qp.drawLine(QPointF(r.left(), 0), QPointF(r.right(), 0)) if sym in ("aom", "eom") else None
-        if sym == "isolator":
-            qp.setPen(_pen(QColor("#f5f5f5"), 0.6))
-            qp.drawLine(QPointF(-6, 0), QPointF(6, 0))
-            qp.drawLine(QPointF(6, 0), QPointF(3, -2))
-            qp.drawLine(QPointF(6, 0), QPointF(3, 2))
+    elif sym == "faraday":
+        art.paint_faraday(qp, r)
+    elif sym == "isolator":
+        art.paint_isolator(qp, r)
+    elif sym == "aom":
+        art.paint_aom(qp, r)
+    elif sym == "eom":
+        art.paint_eom(qp, r)
+    elif sym == "objective":
+        art.paint_objective(qp, r, float(c.p("magnification", 20.0)))
     elif sym in ("iris", "aperture", "pinhole", "knife"):
         o = r.height() / 2
         clear = float(c.p("clear", 0.0)) * MM / 2
@@ -436,29 +447,24 @@ def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = Tru
                 qp.drawLine(QPointF(-1.5, -clear), QPointF(1.5, -clear))
                 qp.drawLine(QPointF(-1.5, clear), QPointF(1.5, clear))
     elif sym in ("photodiode", "camera", "profiler"):
-        paint_box(qp, r, st, QColor("#1b2631"), {"photodiode": "PD", "camera": "CAM", "profiler": "BP"}[sym])
-        qp.setPen(Qt.NoPen)
-        qp.setBrush(QColor("#f4d03f") if sym == "photodiode" else QColor("#5dade2"))
-        qp.drawRect(QRectF(r.left(), r.top() + 0.15 * r.height(), 0.9, 0.7 * r.height()))
+        art.paint_detector(qp, r, sym)
     elif sym == "screen":
         qp.setPen(_pen(st.outline, 0.35))
         qp.setBrush(QBrush(QColor("#fdfefe")))
         qp.drawRect(r)
     elif sym == "dump":
-        paint_box(qp, r, st, QColor("#17202a"), "")
-        qp.setPen(_pen(QColor("#922b21"), 0.6))
-        qp.drawLine(QPointF(r.left() + 2, r.top() + 2), QPointF(r.right() - 2, r.bottom() - 2))
-        qp.drawLine(QPointF(r.left() + 2, r.bottom() - 2), QPointF(r.right() - 2, r.top() + 2))
+        art.paint_dump(qp, r)
     elif sym in ("filter", "filter_nd"):
         paint_plate(qp, c, st, schematic, QColor("#d35400") if sym == "filter" else QColor("#4d5656"),
                     label="ND" if sym == "filter_nd" else "BP")
     elif sym == "fiber_coupler":
         f = float(c.p("focal_length", 0.011)) * MM
-        paint_box(qp, QRectF(-3, -6, f + 6, 12), st, QColor("#5d6d7e"), "")
-        qp.setBrush(glass_brush(-1, 1, st))
-        qp.drawEllipse(QRectF(-1.2, -4, 2.4, 8))
-        qp.setPen(_pen(QColor("#e8a33d"), 1.0))
-        qp.drawLine(QPointF(f, 0), QPointF(f + 18, 0))
+        # mirror image of the fibre collimator: lens facing the beam (-x), connector and fibre at +x
+        qp.save()
+        qp.translate(f + 3, 0)
+        qp.scale(-1, 1)
+        art.paint_fiber_output(qp, QRectF(0, -6, f + 6, 12))
+        qp.restore()
     elif sym in ("telescope", "expander"):
         f1 = float(c.p("f1", 0.05))
         f2 = float(c.p("f2", 0.1))

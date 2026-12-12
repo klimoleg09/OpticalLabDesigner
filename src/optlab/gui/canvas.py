@@ -79,10 +79,10 @@ def canvas_look(t, export: bool = False, layer_hidden: bool = False) -> CanvasLo
         return CanvasLook(True, QColor("#14171b"), QColor("#2c3238"), QColor("#0b0d10"), QColor("#0a0c0e"),
                           QColor(255, 255, 255, 46), QColor(255, 255, 255, 20), QColor(255, 255, 255, 42), True,
                           QColor("#e8edf2"), QColor(20, 23, 27, 190))
-    if style == "breadboard":
-        return CanvasLook(False, QColor("#e4e7ea"), QColor("#b8bec4"), QColor("#8d949b"), QColor("#4a5058"),
-                          QColor(255, 255, 255, 150), QColor(40, 60, 90, 22), QColor(40, 60, 90, 45), True,
-                          QColor("#1f2933"), QColor(255, 255, 255, 200))
+    if style == "breadboard":   # matte anodised aluminium breadboard (no brushing, crisp edge)
+        return CanvasLook(False, QColor("#eef0f2"), QColor("#a9b0b8"), QColor("#6f7881"), QColor("#262b31"),
+                          QColor(255, 255, 255, 120), QColor(40, 60, 90, 22), QColor(40, 60, 90, 45), False,
+                          QColor("#1f2933"), QColor(255, 255, 255, 205))
     if style == "grid":
         return CanvasLook(False, QColor("#fbfcfd"), QColor("#fbfcfd"), QColor("#b9c3cd"), QColor("#9aa4ae"),
                           QColor(255, 255, 255, 0), QColor(40, 90, 150, 26), QColor(40, 90, 150, 60), False,
@@ -257,7 +257,7 @@ class LabScene(QGraphicsScene):
                 dev = qp.worldTransform().mapRect(vis)
                 qp.save()
                 qp.setWorldTransform(QTransform())
-                qp.setOpacity(0.9)
+                qp.setOpacity(0.45 if look.dark else 0.8)
                 qp.drawTiledPixmap(dev, _brushed_texture(look.dark), QPointF(0, 0))
                 qp.restore()
         if t.show_boundary:

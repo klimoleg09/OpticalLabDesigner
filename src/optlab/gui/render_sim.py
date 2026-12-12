@@ -66,13 +66,17 @@ def ray_batches(res: SimResult, sim, show_aux: bool) -> list:
     return out
 
 
-def gaussian_batches(res: SimResult, sim, cavity_overlays: dict) -> tuple[list, list]:
+def gaussian_batches(res: SimResult, sim, cavity_overlays: dict, dark: bool = False) -> tuple[list, list]:
+    """Envelope fill (merged per colour), edge strokes, waist markers and cavity modes.
+
+    ``dark`` only selects marker colours that contrast with the table."""
     if res.gaussian is None:
         return [], []
     scale = sim.gaussian_scale
     out = []
     grads = []
     groups: dict[int, QPainterPath] = {}
+    edges: dict[int, QPainterPath] = {}
     for seg in res.trace.segments:
         if not seg.chief or seg.id not in res.gaussian.start:
             continue
@@ -87,6 +91,11 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict) -> tuple[list, 
         poly = QPolygonF(up + lo[::-1])
         path.addPolygon(poly)
         path.closeSubpath()
+        ep = edges.setdefault(col.rgb(), QPainterPath())   # sides only: no caps at segment joints
+        for side in (up, lo):
+            ep.moveTo(side[0])
+            for q in side[1:]:
+                ep.lineTo(q)
         if sim.intensity:
             # transverse Gaussian intensity profile: quads with perpendicular gradients
             k = max(1, len(s) // 12)
@@ -107,13 +116,17 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict) -> tuple[list, 
     for rgb, path in groups.items():
         col = QColor.fromRgb(rgb)
         fill = QColor(col)
-        fill.setAlphaF(0.0 if sim.intensity else 0.22)
-        edge = QColor(col)
-        edge.setAlphaF(0.9)
-        pen = QPen(edge, 1.0)
-        pen.setCosmetic(True)
+        fill.setAlphaF(0.0 if sim.intensity else 0.2)
         path.setFillRule(Qt.WindingFill)
-        out.append((path, pen, QBrush(fill)))
+        if path.elementCount() < 6000:
+            path = path.simplified()      # one merged outline: overlaps are not darkened
+        out.append((path, QPen(Qt.NoPen), QBrush(fill)))
+        edge = QColor(col)
+        edge.setAlphaF(0.8)
+        pen = QPen(edge, 1.1)
+        pen.setCosmetic(True)
+        pen.setCapStyle(Qt.FlatCap)
+        out.append((edges[rgb], pen, None))
     # waist markers
     if sim.show_waists:
         from ..physics.raytrace import segment_waists
@@ -125,12 +138,21 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict) -> tuple[list, 
                 if (plane == "s") != sim.gaussian_sagittal:
                     continue
                 n = (-seg.d[1], seg.d[0])
-                L = max(w0 * scale * 1.6, 0.0015)
-                wpath.moveTo(_pt((p[0] - n[0] * L, p[1] - n[1] * L)))
-                wpath.lineTo(_pt((p[0] + n[0] * L, p[1] + n[1] * L)))
-        pen = QPen(QColor("#2c3e50"), 1.2)
+                d = seg.d
+                L = max(w0 * scale * 1.8, 0.0015)
+                t = L * 0.25
+                a = (p[0] - n[0] * L, p[1] - n[1] * L)
+                b = (p[0] + n[0] * L, p[1] + n[1] * L)
+                wpath.moveTo(_pt(a))
+                wpath.lineTo(_pt(b))
+                for e in (a, b):   # small end ticks along the beam
+                    wpath.moveTo(_pt((e[0] - d[0] * t, e[1] - d[1] * t)))
+                    wpath.lineTo(_pt((e[0] + d[0] * t, e[1] + d[1] * t)))
+        wc = QColor("#e8edf2") if dark else QColor("#24303c")
+        wc.setAlphaF(0.85)
+        pen = QPen(wc, 1.3)
         pen.setCosmetic(True)
-        pen.setStyle(Qt.DashLine)
+        pen.setCapStyle(Qt.FlatCap)
         out.append((wpath, pen, None))
     # cavity eigenmodes
     if sim.show_cavity_modes:
@@ -171,8 +193,8 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict) -> tuple[list, 
                 path.addPolygon(QPolygonF(up + lo[::-1]))
                 path.closeSubpath()
                 s0 += L
-            pen = QPen(QColor("#1e8449"), 1.4)
+            pen = QPen(QColor("#1f9d55"), 1.5)     # cavity eigenmode: dashed green
             pen.setCosmetic(True)
-            pen.setStyle(Qt.DashLine)
-            out.append((path, pen, QBrush(QColor(39, 174, 96, 50))))
+            pen.setDashPattern([5, 3])
+            out.append((path, pen, QBrush(QColor(31, 157, 85, 40))))
     return out, grads
