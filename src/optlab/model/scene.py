@@ -98,7 +98,11 @@ class TableSettings:
     minor_grid: float = 0.025
     show_axes: bool = True
     background: str = "#f4f4f2"
-    table_color: str = "#5b6066"
+    table_color: str = "#c9ced3"       # light stainless steel (display only)
+    hole_contrast: float = 1.0         # display only: depth of the hole shading
+    show_boundary: bool = True         # display only: table edge
+    show_origin: bool = True           # display only: origin marker
+    show_ruler: bool = True            # display only: scale bar on the canvas
 
 
 @dataclass

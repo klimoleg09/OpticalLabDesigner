@@ -2,20 +2,24 @@
 
 World coordinates (model): metres, y up.  Scene coordinates: millimetres,
 y down (Qt).  Conversion only through ``to_scene`` / ``to_world``.
+
+The table appearance (``CanvasLook``) depends only on ``Scene.table`` -
+never on the application theme - and every drawing here is display only:
+nothing in this module changes the model or the simulation.
 """
 from __future__ import annotations
 
 import math
+import random
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QPolygonF, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView,
-                               QRubberBand, QStyleOptionGraphicsItem)
+from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QTransform)
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QRubberBand
 
 from ..model.component import Component
-from ..units import LENGTH_LABELS, from_si
 from .symbols import MM, Style, item_rect, paint_component
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -28,6 +32,8 @@ MIME_PART = "application/x-optlab-catalog-part"
 Z_TABLE, Z_MECH, Z_OPT, Z_GAUSS, Z_RAYS, Z_MEASURE, Z_TEXT, Z_HANDLE = -100, 0, 100, 200, 300, 400, 500, 1000
 LAYER_Z = {"mechanical": Z_MECH, "optical": Z_OPT, "custom": Z_OPT + 50, "rays": Z_RAYS, "gaussian": Z_GAUSS,
            "measure": Z_MEASURE, "text": Z_TEXT}
+SELECT_COLOR = QColor("#2f86d6")
+LEGACY_TABLE_COLOR = "#5b6066"     # dark default of projects saved before the redesign
 
 
 def to_scene(x: float, y: float) -> QPointF:
@@ -36,6 +42,148 @@ def to_scene(x: float, y: float) -> QPointF:
 
 def to_world(p: QPointF) -> tuple[float, float]:
     return (p.x() / MM, -p.y() / MM)
+
+
+def _px_per_unit(qp: QPainter) -> float:
+    t = qp.worldTransform()
+    return math.hypot(t.m11(), t.m12()) or 1.0
+
+
+def _is_minimap(widget) -> bool:
+    return widget is not None and bool(widget.property("minimap"))
+
+
+# ---------------------------------------------------------------------------
+# table appearance
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CanvasLook:
+    dark: bool                 # background is dark -> light labels / outlines
+    surround: QColor           # area outside the table
+    table: QColor              # table surface
+    table_edge: QColor
+    hole: QColor               # hole interior
+    hole_rim: QColor           # lit lower rim
+    grid_minor: QColor
+    grid_major: QColor
+    texture: bool              # brushed-metal texture
+    label: QColor
+    label_halo: QColor
+
+
+def canvas_look(t, export: bool = False, layer_hidden: bool = False) -> CanvasLook:
+    style = t.style
+    table_on = t.enabled and not layer_hidden
+    if style == "dark":
+        return CanvasLook(True, QColor("#14171b"), QColor("#2c3238"), QColor("#0b0d10"), QColor("#0a0c0e"),
+                          QColor(255, 255, 255, 46), QColor(255, 255, 255, 20), QColor(255, 255, 255, 42), True,
+                          QColor("#e8edf2"), QColor(20, 23, 27, 190))
+    if style == "breadboard":
+        return CanvasLook(False, QColor("#e4e7ea"), QColor("#b8bec4"), QColor("#8d949b"), QColor("#4a5058"),
+                          QColor(255, 255, 255, 150), QColor(40, 60, 90, 22), QColor(40, 60, 90, 45), True,
+                          QColor("#1f2933"), QColor(255, 255, 255, 200))
+    if style == "grid":
+        return CanvasLook(False, QColor("#fbfcfd"), QColor("#fbfcfd"), QColor("#b9c3cd"), QColor("#9aa4ae"),
+                          QColor(255, 255, 255, 0), QColor(40, 90, 150, 26), QColor(40, 90, 150, 60), False,
+                          QColor("#1f2933"), QColor(255, 255, 255, 215))
+    if style == "white":
+        return CanvasLook(False, QColor("#ffffff"), QColor("#ffffff"), QColor("#d5dbe1"), QColor("#c3cad1"),
+                          QColor(255, 255, 255, 0), QColor(40, 90, 150, 22), QColor(40, 90, 150, 50), False,
+                          QColor("#1f2933"), QColor(255, 255, 255, 215))
+    # realistic light stainless-steel optical table (default)
+    col = QColor(t.table_color if t.table_color and t.table_color.lower() != LEGACY_TABLE_COLOR else "#c9ced3")
+    dark = col.lightness() < 110
+    if not table_on:
+        return CanvasLook(False, QColor("#f6f7f8"), col, col.darker(130), QColor("#3a3f45"), QColor(255, 255, 255, 120),
+                          QColor(40, 90, 150, 22), QColor(40, 90, 150, 50), False,
+                          QColor("#1f2933"), QColor(255, 255, 255, 210))
+    return CanvasLook(dark, QColor("#1b1f24") if dark else QColor("#e6e9ec"), col, col.darker(135),
+                      QColor("#2f343a") if not dark else QColor("#0d0f12"),
+                      QColor(255, 255, 255, 170 if not dark else 50),
+                      QColor(30, 50, 80, 20), QColor(30, 50, 80, 42), True,
+                      QColor("#e8edf2") if dark else QColor("#1b2430"),
+                      QColor(20, 23, 27, 180) if dark else QColor(255, 255, 255, 200))
+
+
+_SPRITES: dict[tuple, QPixmap] = {}
+_TEXTURE: dict[bool, QPixmap] = {}
+
+
+def _hole_sprite(r_px: float, look: CanvasLook, alpha: float, contrast: float) -> QPixmap:
+    """Pre-rendered threaded hole (screen space) - drawn thousands of times per frame."""
+    rq = max(0.6, round(r_px * 2) / 2)
+    key = (rq, look.hole.rgba(), look.hole_rim.rgba(), look.table.rgba(), round(alpha, 2), round(contrast, 2))
+    pm = _SPRITES.get(key)
+    if pm is not None:
+        return pm
+    dpr = 2.0
+    size = int(math.ceil(2 * rq + 4))
+    pm = QPixmap(int(size * dpr), int(size * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    qp = QPainter(pm)
+    qp.setRenderHint(QPainter.Antialiasing)
+    c = QPointF(size / 2, size / 2)
+    a = max(0.0, min(1.0, alpha))
+    k = max(0.2, min(2.0, contrast))
+    if rq >= 2.5:
+        # lit rim (lower right), countersink shadow (upper left), dark bore
+        rim = QColor(look.hole_rim)
+        rim.setAlphaF(rim.alphaF() * a)
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(rim)
+        qp.drawEllipse(c + QPointF(0.35, 0.45), rq, rq)
+        sh = QColor(0, 0, 0, int(min(255, 70 * k * a)))
+        qp.setBrush(sh)
+        qp.drawEllipse(c + QPointF(-0.25, -0.3), rq, rq)
+        g = QRadialGradient(c + QPointF(-0.2 * rq, -0.25 * rq), rq)
+        inner = QColor(look.hole)
+        inner.setAlphaF(min(1.0, 0.92 * a * (0.6 + 0.4 * k)))
+        mid = QColor(look.hole).lighter(135)
+        mid.setAlphaF(min(1.0, 0.85 * a * (0.6 + 0.4 * k)))
+        g.setColorAt(0.0, inner)
+        g.setColorAt(0.7, inner)
+        g.setColorAt(1.0, mid)
+        qp.setBrush(QBrush(g))
+        qp.drawEllipse(c, rq * 0.9, rq * 0.9)
+    else:
+        col = QColor(look.hole)
+        col.setAlphaF(min(1.0, 0.55 * a * k))
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(col)
+        qp.drawEllipse(c, rq, rq)
+    qp.end()
+    if len(_SPRITES) > 200:
+        _SPRITES.clear()
+    _SPRITES[key] = pm
+    return pm
+
+
+def _brushed_texture(dark: bool) -> QPixmap:
+    pm = _TEXTURE.get(dark)
+    if pm is not None:
+        return pm
+    w, h = 512, 256
+    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    qp = QPainter(img)
+    rnd = random.Random(7)
+    for _ in range(900):
+        y = rnd.uniform(0, h)
+        x0 = rnd.uniform(-w, w)
+        L = rnd.uniform(60, 420)
+        v = rnd.random()
+        col = QColor(255, 255, 255, int(10 + 16 * v)) if rnd.random() < 0.5 else QColor(0, 0, 0, int(6 + 12 * v))
+        if dark:
+            col.setAlpha(col.alpha() // 2)
+        qp.setPen(QPen(col, rnd.uniform(0.4, 1.1)))
+        for dx in (0, w, -w):
+            qp.drawLine(QPointF(x0 + dx, y), QPointF(x0 + dx + L, y))
+    qp.end()
+    pm = QPixmap.fromImage(img)
+    _TEXTURE[dark] = pm
+    return pm
 
 
 # ---------------------------------------------------------------------------
@@ -49,108 +197,121 @@ class LabScene(QGraphicsScene):
         self.export_mode = False
         self.export_background: QColor | None = None   # None = transparent
         self.export_table = True
+        self.export_label_scale = 1.0
         self.setItemIndexMethod(QGraphicsScene.BspTreeIndex)
         self.setSceneRect(QRectF(-5e6, -5e6, 1e7, 1e7))  # effectively infinite (±5 km)
+
+    def look(self) -> CanvasLook:
+        return canvas_look(self.win.scene_model.table, self.export_mode, self.win.layer_hidden("table"))
 
     def drawBackground(self, qp: QPainter, rect: QRectF) -> None:
         sc = self.win.scene_model
         t = sc.table
-        dark = self.win.dark
+        look = self.look()
         if self.export_mode:
             if self.export_background is not None:
                 qp.fillRect(rect, self.export_background)
             if not self.export_table:
                 return
         else:
-            base = {"white": QColor("#ffffff"), "dark": QColor("#1e2328")}.get(t.style)
-            if base is None:
-                base = QColor("#2a2f35") if dark else QColor(t.background)
-            qp.fillRect(rect, base)
-        if not t.enabled or (self.win.layer_hidden("table")):
-            self._draw_axes(qp, rect, sc, dark)
-            return
-        x0, y0 = t.origin_x * MM, -(t.origin_y + t.height) * MM
-        tr = QRectF(x0, y0, t.width * MM, t.height * MM)
-        lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(qp.worldTransform())
-        if t.style in ("optical_table", "breadboard"):
-            if t.style == "optical_table":
-                g = QLinearGradient(tr.topLeft(), tr.bottomRight())
-                c0 = QColor(t.table_color)
-                g.setColorAt(0, c0.lighter(118))
-                g.setColorAt(0.5, c0)
-                g.setColorAt(1, c0.darker(112))
-                qp.setPen(QPen(QColor("#2b2f33"), 3.0))
-                qp.setBrush(QBrush(g))
-                qp.drawRect(tr.adjusted(-12, -12, 12, 12))
-                qp.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
+            qp.fillRect(rect, look.surround)
+        table_on = t.enabled and not self.win.layer_hidden("table")
+        lod = _px_per_unit(qp)
+        if table_on:
+            tr = QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
+            if t.style in ("optical_table", "breadboard", "dark"):
+                self._draw_surface(qp, rect, tr, t, look, lod)
+                if t.show_holes:
+                    self._draw_holes(qp, rect, tr, t, look, lod)
+            elif t.show_boundary:
+                pen = QPen(look.table_edge, 1.0)
+                pen.setCosmetic(True)
+                if t.style == "grid":
+                    pen.setStyle(Qt.DashLine)
+                qp.setPen(pen)
+                qp.setBrush(Qt.NoBrush)
                 qp.drawRect(tr)
-            else:
-                qp.setPen(QPen(QColor("#7b8288"), 1.0))
-                qp.setBrush(QColor("#aab1b7"))
-                qp.drawRect(tr)
-            if t.show_holes:
-                self._draw_holes(qp, rect, tr, t, lod)
-        elif t.style in ("grid", "white", "dark"):
-            pass
-        if t.show_grid or t.style == "grid":
-            self._draw_grid(qp, rect, t, dark, lod)
-        self._draw_axes(qp, rect, sc, dark)
+        if t.show_grid or (t.style == "grid" and table_on):
+            self._draw_grid(qp, rect, t, look, lod)
+        self._draw_origin(qp, sc, look, lod)
 
-    def _draw_holes(self, qp, rect, tr, t, lod):
+    def _draw_surface(self, qp, rect, tr, t, look: CanvasLook, lod):
+        # soft drop shadow and edge (display only)
+        if t.show_boundary and not self.export_mode:
+            s = 6.0 / lod
+            qp.setPen(Qt.NoPen)
+            for i, a in enumerate((18, 12, 6)):
+                qp.setBrush(QColor(0, 0, 0, a))
+                d = s * (i + 1) * 0.6
+                qp.drawRect(tr.adjusted(-d * 0.3, -d * 0.1, d, d))
+        g = QLinearGradient(tr.topLeft(), tr.bottomRight())
+        g.setColorAt(0.0, look.table.lighter(106))
+        g.setColorAt(0.55, look.table)
+        g.setColorAt(1.0, look.table.darker(106))
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(QBrush(g))
+        qp.drawRect(tr)
+        if look.texture and not self.export_mode and lod > 0.05:
+            vis = rect.intersected(tr)
+            if not vis.isEmpty():
+                dev = qp.worldTransform().mapRect(vis)
+                qp.save()
+                qp.setWorldTransform(QTransform())
+                qp.setOpacity(0.9)
+                qp.drawTiledPixmap(dev, _brushed_texture(look.dark), QPointF(0, 0))
+                qp.restore()
+        if t.show_boundary:
+            pen = QPen(look.table_edge, 1.2)
+            pen.setCosmetic(True)
+            qp.setPen(pen)
+            qp.setBrush(Qt.NoBrush)
+            qp.drawRect(tr)
+
+    def _draw_holes(self, qp, rect, tr, t, look: CanvasLook, lod):
         sp = t.hole_spacing * MM
-        if sp * lod < 3.0:
-            return  # too dense to be useful at this zoom: plain surface
+        sp_px = sp * lod
+        if sp_px < 5.0:
+            return      # level of detail: plain surface when the pattern would only alias
+        fade = min(1.0, (sp_px - 5.0) / 9.0)
         vis = rect.intersected(tr)
         if vis.isEmpty():
             return
         off = t.first_hole_offset * MM
         i0 = max(0, int(math.floor((vis.left() - tr.left() - off) / sp)))
-        i1 = int(math.ceil((vis.right() - tr.left() - off) / sp))
+        i1 = min(int(math.ceil((vis.right() - tr.left() - off) / sp)), int((tr.width() - off) / sp))
         j0 = max(0, int(math.floor((tr.bottom() - vis.bottom() - off) / sp)))
-        j1 = int(math.ceil((tr.bottom() - vis.top() - off) / sp))
-        nmax_x = int((tr.width() - off) / sp)
-        nmax_y = int((tr.height() - off) / sp)
-        i1 = min(i1, nmax_x)
-        j1 = min(j1, nmax_y)
-        if (i1 - i0 + 1) * (j1 - j0 + 1) > 60000:
+        j1 = min(int(math.ceil((tr.bottom() - vis.top() - off) / sp)), int((tr.height() - off) / sp))
+        if i1 < i0 or j1 < j0 or (i1 - i0 + 1) * (j1 - j0 + 1) > 60000:
             return
-        r = 0.5 * t.hole_diameter * MM
-        alpha = int(255 * t.hole_opacity)
-        detailed = r * lod > 3.0
-        if detailed:
-            rg = QRadialGradient(QPointF(0, 0), r)
-            rg.setColorAt(0.0, QColor(10, 10, 12, alpha))
-            rg.setColorAt(0.75, QColor(25, 27, 30, alpha))
-            rg.setColorAt(1.0, QColor(120, 125, 130, alpha))
-            brush = QBrush(rg)
-        else:
-            brush = QBrush(QColor(20, 22, 25, alpha))
-        qp.setPen(Qt.NoPen)
+        r_px = 0.5 * t.hole_diameter * MM * lod
+        alpha = t.hole_opacity * fade
+        pm = _hole_sprite(r_px, look, alpha, getattr(t, "hole_contrast", 1.0))
+        half = pm.width() / pm.devicePixelRatio() / 2
+        T = qp.worldTransform()
+        qp.save()
+        qp.setWorldTransform(QTransform())
+        x_base = tr.left() + off
+        y_base = tr.bottom() - off
         for i in range(i0, i1 + 1):
-            x = tr.left() + off + i * sp
+            x = x_base + i * sp
             for j in range(j0, j1 + 1):
-                y = tr.bottom() - off - j * sp
-                if detailed:
-                    qp.save()
-                    qp.translate(x, y)
-                    qp.setBrush(brush)
-                    qp.drawEllipse(QPointF(0, 0), r, r)
-                    qp.restore()
-                else:
-                    qp.setBrush(brush)
-                    qp.drawEllipse(QPointF(x, y), r, r)
+                p = T.map(QPointF(x, y_base - j * sp))
+                qp.drawPixmap(QPointF(p.x() - half, p.y() - half), pm)
+        qp.restore()
 
-    def _draw_grid(self, qp, rect, t, dark, lod):
-        for spacing, alpha, w in ((t.minor_grid, 45, 0.0), (t.major_grid, 90, 0.0)):
+    def _draw_grid(self, qp, rect, t, look: CanvasLook, lod):
+        for spacing, col in ((t.minor_grid, look.grid_minor), (t.major_grid, look.grid_major)):
             sp = spacing * MM
-            if sp * lod < 6:
+            sp_px = sp * lod
+            if sp_px < 7:
                 continue
-            col = QColor(200, 210, 220, alpha) if dark else QColor(60, 80, 110, alpha)
-            pen = QPen(col, w)
+            c = QColor(col)
+            c.setAlphaF(c.alphaF() * min(1.0, (sp_px - 7) / 10))
+            pen = QPen(c, 1.0)
             pen.setCosmetic(True)
             qp.setPen(pen)
-            x = math.floor(rect.left() / sp) * sp
             lines = []
+            x = math.floor(rect.left() / sp) * sp
             while x <= rect.right():
                 lines.append(QLineF(x, rect.top(), x, rect.bottom()))
                 x += sp
@@ -160,16 +321,28 @@ class LabScene(QGraphicsScene):
                 y += sp
             qp.drawLines(lines)
 
-    def _draw_axes(self, qp, rect, sc, dark):
-        if not sc.table.show_axes or self.export_mode:
+    def _draw_origin(self, qp, sc, look, lod):
+        t = sc.table
+        if self.export_mode or not (t.show_axes or getattr(t, "show_origin", True)):
             return
-        pen = QPen(QColor(220, 80, 60, 160), 1.2)
-        pen.setCosmetic(True)
-        qp.setPen(pen)
-        qp.drawLine(QPointF(0, 0), QPointF(60, 0))
-        pen.setColor(QColor(60, 170, 80, 160))
-        qp.setPen(pen)
-        qp.drawLine(QPointF(0, 0), QPointF(0, -60))
+        o = qp.worldTransform().map(QPointF(0, 0))
+        qp.save()
+        qp.setWorldTransform(QTransform())
+        qp.setRenderHint(QPainter.Antialiasing)
+        if t.show_axes:
+            for d, col in ((QPointF(1, 0), QColor(214, 72, 60, 200)), (QPointF(0, -1), QColor(46, 160, 90, 200))):
+                qp.setPen(QPen(col, 1.6))
+                tip = o + d * 34
+                qp.drawLine(o, tip)
+                n = QPointF(-d.y(), d.x())
+                qp.setBrush(col)
+                qp.setPen(Qt.NoPen)
+                qp.drawPolygon(QPolygonF([tip + d * 6, tip + n * 3, tip - n * 3]))
+        if getattr(t, "show_origin", True):
+            qp.setPen(QPen(look.label, 1.2))
+            qp.setBrush(Qt.NoBrush)
+            qp.drawEllipse(o, 3.5, 3.5)
+        qp.restore()
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +359,7 @@ class ComponentItem(QGraphicsItem):
                       QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
         self._syncing = False
+        self._hover = False
         self.sync()
 
     @property
@@ -211,12 +385,18 @@ class ComponentItem(QGraphicsItem):
         self._syncing = False
         self.update()
 
+    def _rep(self) -> str:
+        return self.win.scene_model.view.representation
+
     def boundingRect(self) -> QRectF:
         c = self.comp
         r = item_rect(c)
-        if self.win.scene_model.view.representation == "schematic" and c.ctype.category in (
+        rep = self._rep()
+        if rep == "schematic" and c.ctype.category in (
                 "Lenses", "Mirrors", "Beam splitters & polarisation", "Beam manipulation & measurement"):
             r = r.united(QRectF(-8, -16, 16, 32))
+        if rep == "laboratory":
+            r = r.adjusted(-10, -10, 10, 10)
         if c.ctype.symbol in ("telescope", "expander", "fiber_coupler", "fiber_out"):
             r = r.adjusted(-2, -18, 25, 18)
         return r.adjusted(-4, -4, 4, 4)
@@ -228,34 +408,68 @@ class ComponentItem(QGraphicsItem):
 
     def paint(self, qp: QPainter, option, widget=None):
         c = self.comp
-        st = Style(self.win.dark and not self.scene().export_mode)
-        paint_component(qp, c, st, self.win.scene_model.view.representation == "schematic")
-        if self.scene().export_mode:
+        scene = self.scene()
+        export = scene is not None and scene.export_mode
+        st = Style(self.win.canvas_dark())
+        rep = self._rep()
+        paint_component(qp, c, st, rep == "schematic", laboratory=(rep == "laboratory"))
+        if export or _is_minimap(widget):
             return
+        k = 1.0 / _px_per_unit(qp)          # scene units per screen pixel (handles stay screen-sized)
         if self.isSelected():
-            pen = QPen(st.select, 0)
-            pen.setStyle(Qt.DashLine)
+            pen = QPen(SELECT_COLOR, 1.3)
             pen.setCosmetic(True)
             qp.setPen(pen)
             qp.setBrush(Qt.NoBrush)
-            qp.drawRect(self.boundingRect().adjusted(2, 2, -2, -2))
-            # optical reference point (circle) and mechanical mount point (cross)
-            pen = QPen(QColor("#e74c3c"), 0)
+            r = self.boundingRect().adjusted(2, 2, -2, -2)
+            qp.drawRoundedRect(r, 3 * k, 3 * k)
+            # corner ticks
+            qp.setBrush(QColor("white"))
+            for p in (r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()):
+                qp.drawRect(QRectF(p.x() - 2.5 * k, p.y() - 2.5 * k, 5 * k, 5 * k))
+            # optical axis / orientation arrow
+            pen = QPen(SELECT_COLOR, 1.3)
             pen.setCosmetic(True)
             qp.setPen(pen)
-            qp.drawEllipse(QPointF(0, 0), 1.2, 1.2)
+            L = max(r.right(), 4.0) + 10 * k
+            qp.drawLine(QPointF(0, 0), QPointF(L, 0))
+            qp.setBrush(SELECT_COLOR)
+            qp.drawPolygon(QPolygonF([QPointF(L + 6 * k, 0), QPointF(L, -3 * k), QPointF(L, 3 * k)]))
+            # optical reference point (ring) and mechanical mount point (cross)
+            qp.setPen(QPen(QColor("#d64545"), 1.4 * k))
+            qp.setBrush(QColor(255, 255, 255, 220))
+            qp.drawEllipse(QPointF(0, 0), 3.2 * k, 3.2 * k)
             mx, my = c.effective_mount_offset()
             mp = QPointF(mx * MM, -my * MM)
-            pen.setColor(QColor("#2e86de"))
+            if (mp - QPointF(0, 0)).manhattanLength() > 0.5:
+                qp.setPen(QPen(QColor("#2f86d6"), 1.4 * k))
+                qp.drawLine(mp + QPointF(-4 * k, 0), mp + QPointF(4 * k, 0))
+                qp.drawLine(mp + QPointF(0, -4 * k), mp + QPointF(0, 4 * k))
+        elif self._hover:
+            pen = QPen(QColor(47, 134, 214, 140), 1.0)
+            pen.setCosmetic(True)
             qp.setPen(pen)
-            qp.drawLine(mp + QPointF(-2, 0), mp + QPointF(2, 0))
-            qp.drawLine(mp + QPointF(0, -2), mp + QPointF(0, 2))
+            qp.setBrush(Qt.NoBrush)
+            qp.drawRoundedRect(self.boundingRect().adjusted(2, 2, -2, -2), 3 * k, 3 * k)
         if c.locked:
-            qp.setPen(QPen(QColor("#7f8c8d"), 0))
-            f = QFont()
-            f.setPointSizeF(3)
-            qp.setFont(f)
-            qp.drawText(self.boundingRect().topLeft() + QPointF(1, 4), "🔒")
+            r = self.boundingRect()
+            p = r.topLeft() + QPointF(3 * k, 3 * k)
+            qp.setPen(QPen(QColor("#7f8c8d"), 1.2 * k))
+            qp.setBrush(QColor(255, 255, 255, 200))
+            qp.drawRect(QRectF(p.x(), p.y() + 4 * k, 8 * k, 6 * k))
+            qp.setBrush(Qt.NoBrush)
+            qp.drawArc(QRectF(p.x() + 1.5 * k, p.y(), 5 * k, 8 * k), 0, 180 * 16)
+
+    def hoverEnterEvent(self, ev):
+        self._hover = True
+        self.setToolTip(self.win.component_tooltip(self.comp))
+        self.update()
+        super().hoverEnterEvent(ev)
+
+    def hoverLeaveEvent(self, ev):
+        self._hover = False
+        self.update()
+        super().hoverLeaveEvent(ev)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and not self._syncing:
@@ -271,14 +485,69 @@ class ComponentItem(QGraphicsItem):
         super().mouseDoubleClickEvent(ev)
 
 
-class LabelItem(QGraphicsSimpleTextItem):
-    def __init__(self, text: str):
-        super().__init__(text)
-        f = QFont("Segoe UI")
-        f.setPointSizeF(4.2)
-        self.setFont(f)
+class LabelItem(QGraphicsItem):
+    """Component label drawn at a constant screen size (readable at every zoom).
+
+    In exports the label keeps the size it had on screen relative to the
+    setup (``LabScene.export_label_scale``)."""
+
+    def __init__(self, text: str = ""):
+        super().__init__()
+        self.lines: list[str] = []
+        self.light = False
+        self.wanted = True
+        self.setFlag(QGraphicsItem.ItemIgnoresTransformations, True)
         self.setZValue(Z_TEXT)
         self.setAcceptedMouseButtons(Qt.NoButton)
+        self._f1 = QFont("Segoe UI", 8)
+        self._f1.setWeight(QFont.DemiBold)
+        self._f2 = QFont("Segoe UI", 7)
+        self._rect = QRectF()
+        self.set_label(text, False)
+
+    def set_label(self, text: str, light: bool):
+        self.prepareGeometryChange()
+        self.lines = [ln for ln in text.split("\n") if ln]
+        self.light = light
+        w = 0.0
+        h = 0.0
+        for i, ln in enumerate(self.lines):
+            fm = QFontMetricsF(self._f1 if i == 0 else self._f2)
+            w = max(w, fm.horizontalAdvance(ln))
+            h += fm.height()
+        self._rect = QRectF(-w / 2 - 4, 6, w + 8, h + 3)
+        self.update()
+
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+    def boundingRect(self):
+        return self._rect.adjusted(-1, -1, 1, 1)
+
+    def paint(self, qp, option, widget=None):
+        if not self.lines or _is_minimap(widget):
+            return
+        sc = self.scene()
+        if sc is not None and sc.export_mode:
+            qp.scale(sc.export_label_scale, sc.export_label_scale)
+        look = sc.look() if sc is not None else None
+        txt = look.label if look is not None else QColor("#1b2430")
+        halo = look.label_halo if look is not None else QColor(255, 255, 255, 200)
+        qp.setRenderHint(QPainter.Antialiasing)
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(halo)
+        qp.drawRoundedRect(self._rect, 3, 3)
+        y = self._rect.top() + 1.5
+        for i, ln in enumerate(self.lines):
+            f = self._f1 if i == 0 else self._f2
+            fm = QFontMetricsF(f)
+            qp.setFont(f)
+            c = QColor(txt)
+            if i:
+                c.setAlphaF(0.78)
+            qp.setPen(c)
+            qp.drawText(QRectF(self._rect.left(), y, self._rect.width(), fm.height()), Qt.AlignHCenter, ln)
+            y += fm.height()
 
 
 class RotationHandle(QGraphicsItem):
@@ -293,19 +562,33 @@ class RotationHandle(QGraphicsItem):
         self.setZValue(Z_HANDLE)
         self.setFlag(QGraphicsItem.ItemIgnoresTransformations, True)
         self.setCursor(Qt.CrossCursor)
-        self.setToolTip("Drag to rotate (Shift: snap to the angle step)")
+        self.setToolTip("Drag to rotate (Shift: snap to the angle step; R / Shift+R rotate by the step)")
+        self.setAcceptHoverEvents(True)
+        self._hover = False
         self.hide()
         self._start = None
 
     def boundingRect(self):
-        return QRectF(-7, -7, 14, 14)
+        return QRectF(-9, -9, 18, 18)
 
     def paint(self, qp, option, widget=None):
+        if _is_minimap(widget):
+            return
         qp.setRenderHint(QPainter.Antialiasing)
-        qp.setPen(QPen(QColor("#2e86de"), 1.5))
-        qp.setBrush(QColor(255, 255, 255, 230))
-        qp.drawEllipse(QPointF(0, 0), 5, 5)
-        qp.drawArc(QRectF(-3, -3, 6, 6), 30 * 16, 240 * 16)
+        qp.setPen(QPen(SELECT_COLOR, 1.5))
+        qp.setBrush(SELECT_COLOR if self._hover else QColor(255, 255, 255, 240))
+        qp.drawEllipse(QPointF(0, 0), 6, 6)
+        qp.setPen(QPen(QColor("white") if self._hover else SELECT_COLOR, 1.3))
+        qp.setBrush(Qt.NoBrush)
+        qp.drawArc(QRectF(-3.2, -3.2, 6.4, 6.4), 40 * 16, 250 * 16)
+
+    def hoverEnterEvent(self, ev):
+        self._hover = True
+        self.update()
+
+    def hoverLeaveEvent(self, ev):
+        self._hover = False
+        self.update()
 
     def attach(self, item: ComponentItem | None):
         if item is None or item.comp.locked:
@@ -338,6 +621,7 @@ class RotationHandle(QGraphicsItem):
             step = self.win.scene_model.snap.angle_step or 15.0
             ang = round(ang / step) * step
         c.angle = ((ang + 180.0) % 360.0) - 180.0
+        self.win.message(f"Angle {c.angle:.2f}°", 1500)
         self.win.on_model_changed(ids=[c.id], light=True)
 
     def mouseReleaseEvent(self, ev):
@@ -347,7 +631,7 @@ class RotationHandle(QGraphicsItem):
 
 
 class RaysItem(QGraphicsItem):
-    """All traced rays and Gaussian envelopes in two cached batches (fast repaint)."""
+    """All traced rays and Gaussian envelopes in cached batches (fast repaint)."""
 
     def __init__(self, kind: str):
         super().__init__()
@@ -385,8 +669,20 @@ class RaysItem(QGraphicsItem):
             qp.drawPath(path)
 
 
+DIM_STYLES = {
+    # kind: (colour, dashed)
+    "measure": (QColor("#c2571a"), False),
+    "constraint": (QColor("#2f6fb0"), True),
+    "locked": (QColor("#2f6fb0"), False),
+    "violated": (QColor("#c2414b"), True),
+    "opl": (QColor("#7d4bb3"), False),
+    "beam": (QColor("#1f8a70"), False),
+}
+
+
 class DimensionItem(QGraphicsItem):
-    """CAD-style dimension annotation; geometry supplied by the main window."""
+    """CAD-style dimension: extension lines, dimension line, arrowheads and a
+    label drawn at constant screen size.  Geometry is supplied by the main window."""
 
     def __init__(self, did: str):
         super().__init__()
@@ -395,14 +691,22 @@ class DimensionItem(QGraphicsItem):
         self.b = QPointF()
         self.offset = 0.0
         self.text = ""
-        self.color = QColor("#d35400")
+        self.color = QColor("#c2571a")
         self.dashed = False
+        self.locked = False
+        self.editable = False
+        self._label_rect = QRectF()
         self.setZValue(Z_MEASURE)
         self.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.setAcceptHoverEvents(True)
 
-    def set_geometry(self, a: QPointF, b: QPointF, offset: float, text: str, color: QColor, dashed=False):
+    def set_geometry(self, a: QPointF, b: QPointF, offset: float, text: str, color: QColor, dashed=False,
+                     locked=False, editable=False):
         self.prepareGeometryChange()
         self.a, self.b, self.offset, self.text, self.color, self.dashed = a, b, offset, text, color, dashed
+        self.locked, self.editable = locked, editable
+        self.setToolTip(("Double-click the value to edit the distance. " if editable else "") +
+                        ("Locked constraint." if locked else ""))
         self.update()
 
     def _pts(self):
@@ -415,48 +719,86 @@ class DimensionItem(QGraphicsItem):
     def boundingRect(self):
         a2, b2, n = self._pts()
         r = QRectF(self.a, self.b).normalized().united(QRectF(a2, b2).normalized())
-        return r.adjusted(-25, -25, 25, 25)
+        return r.adjusted(-40, -40, 40, 40)
+
+    def label_scene_rect(self) -> QRectF:
+        return self._label_rect
 
     def paint(self, qp, option, widget=None):
+        if _is_minimap(widget):
+            return
         a2, b2, n = self._pts()
-        pen = QPen(self.color, 0.35)
+        k = 1.0 / _px_per_unit(qp)
+        sc = self.scene()
+        export = sc is not None and sc.export_mode
+        if export:
+            k *= sc.export_label_scale
+        pen = QPen(self.color, 1.1 * k)
         if self.dashed:
             pen.setStyle(Qt.DashLine)
         qp.setRenderHint(QPainter.Antialiasing)
         qp.setPen(pen)
-        qp.drawLine(self.a, a2 + n * (1.5 if self.offset >= 0 else -1.5))
-        qp.drawLine(self.b, b2 + n * (1.5 if self.offset >= 0 else -1.5))
+        ext = n * (4 * k if self.offset >= 0 else -4 * k)
+        qp.drawLine(self.a, a2 + ext)
+        qp.drawLine(self.b, b2 + ext)
+        solid = QPen(self.color, 1.1 * k)
+        qp.setPen(solid)
         qp.drawLine(a2, b2)
         d = b2 - a2
         L = math.hypot(d.x(), d.y()) or 1.0
         u = d / L
+        qp.setBrush(self.color)
+        qp.setPen(Qt.NoPen)
         for p, s in ((a2, 1), (b2, -1)):
-            tip = QPolygonF([p, p + u * 2.2 * s + n * 0.8, p + u * 2.2 * s - n * 0.8])
-            qp.setBrush(self.color)
-            qp.drawPolygon(tip)
+            qp.drawPolygon(QPolygonF([p, p + u * 8 * k * s + n * 2.6 * k, p + u * 8 * k * s - n * 2.6 * k]))
+        # label (screen-size font)
         mid = (a2 + b2) / 2
         ang = math.degrees(math.atan2(d.y(), d.x()))
         if ang > 90 or ang < -90:
             ang += 180
+        f = QFont("Segoe UI", 8)
+        f.setWeight(QFont.DemiBold)
+        fm = QFontMetricsF(f)
+        txt = self.text
+        w = fm.horizontalAdvance(txt) + (14 if self.locked else 8)
+        h = fm.height() + 2
         qp.save()
         qp.translate(mid)
         qp.rotate(ang)
-        f = QFont("Segoe UI")
-        f.setPointSizeF(3.4)
+        qp.scale(k, k)
+        rect = QRectF(-w / 2, -h - 2, w, h)
+        if not (export and sc.export_background is None):
+            qp.setPen(QPen(self.color, 1.0) if self.editable and not export else Qt.NoPen)
+            qp.setBrush(QColor(255, 255, 255, 225))
+            qp.drawRoundedRect(rect, 3, 3)
         qp.setFont(f)
-        fm_w = 3.4 * 0.55 * len(self.text) + 2
-        rect = QRectF(-fm_w / 2, -5.2, fm_w, 4.6)
-        if not (self.scene() and self.scene().export_mode and self.scene().export_background is None):
-            qp.setPen(Qt.NoPen)
-            qp.setBrush(QColor(255, 255, 255, 200))
-            qp.drawRoundedRect(rect, 0.8, 0.8)
         qp.setPen(self.color)
-        qp.drawText(rect, Qt.AlignCenter, self.text)
-        qp.restore()
-        if self.isSelected() and not (self.scene() and self.scene().export_mode):
-            qp.setPen(QPen(QColor("#2e86de"), 0))
+        tr = rect.adjusted(10 if self.locked else 0, 0, 0, 0)
+        qp.drawText(tr, Qt.AlignCenter, txt)
+        if self.locked:   # small padlock glyph
+            x0, y0 = rect.left() + 4, rect.center().y() - 3
+            qp.setPen(QPen(self.color, 1.0))
             qp.setBrush(Qt.NoBrush)
-            qp.drawRect(QRectF(a2, b2).normalized().adjusted(-1, -1, 1, 1))
+            qp.drawRect(QRectF(x0, y0 + 2, 6, 4.5))
+            qp.drawArc(QRectF(x0 + 1, y0 - 2, 4, 6), 0, 180 * 16)
+        qp.restore()
+        # label rectangle in item coordinates (for double-click editing)
+        tf = QTransform().translate(mid.x(), mid.y()).rotate(ang).scale(k, k)
+        self._label_rect = tf.mapRect(rect)
+        if self.isSelected() and not export:
+            pen = QPen(SELECT_COLOR, 1.0)
+            pen.setCosmetic(True)
+            qp.setPen(pen)
+            qp.setBrush(Qt.NoBrush)
+            qp.drawRect(QRectF(a2, b2).normalized().adjusted(-3 * k, -3 * k, 3 * k, 3 * k))
+
+    def mouseDoubleClickEvent(self, ev):
+        sc = self.scene()
+        if sc is not None and self.editable:
+            sc.win.edit_dimension(self.did, ev.screenPos())
+            ev.accept()
+            return
+        super().mouseDoubleClickEvent(ev)
 
 
 class TextItem(QGraphicsSimpleTextItem):
@@ -486,6 +828,7 @@ class LabView(QGraphicsView):
         self.setRubberBandSelectionMode(Qt.IntersectsItemShape)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFrameShape(QGraphicsView.NoFrame)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setCacheMode(QGraphicsView.CacheNone)
@@ -498,6 +841,10 @@ class LabView(QGraphicsView):
         self._tool_points: list[QPointF] = []
         self._band: QRubberBand | None = None
         self._band_origin = None
+        self.angle_points: list[tuple[float, float]] = []
+        self.angle_value: float | None = None
+        self._drag_preview = None       # (component, world point, how, segment)
+        self._preview_cache: dict[tuple, Component] = {}
         self.setFocusPolicy(Qt.StrongFocus)
 
     # ----- zoom -----
@@ -541,11 +888,17 @@ class LabView(QGraphicsView):
     def event(self, ev):
         from PySide6.QtCore import QEvent
         if ev.type() == QEvent.NativeGesture:
-            from PySide6.QtCore import Qt as _Qt
-            if ev.gestureType() == _Qt.ZoomNativeGesture:
+            if ev.gestureType() == Qt.ZoomNativeGesture:
                 self.zoom_by(1.0 + ev.value(), self.mapFromGlobal(QCursor.pos()))
                 return True
         return super().event(ev)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.win.place_overlays()
+
+    def focusNextPrevChild(self, nxt):
+        return False      # Tab toggles the canvas-only mode instead of moving the focus
 
     # ----- pan / tools -----
     def keyPressEvent(self, ev):
@@ -553,8 +906,15 @@ class LabView(QGraphicsView):
             self._space = True
             self.viewport().setCursor(Qt.OpenHandCursor)
             return
+        if ev.key() == Qt.Key_Tab and not ev.modifiers():
+            self.win.toggle_canvas_only()
+            return
         if ev.key() == Qt.Key_Escape:
             self._tool_points.clear()
+            self.angle_points.clear()
+            self.angle_value = None
+            if hasattr(self.win, "placement"):
+                self.win.placement.hide()
             self.win.set_tool("select")
         if self.win.handle_key(ev):
             return
@@ -574,7 +934,7 @@ class LabView(QGraphicsView):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             ev.accept()
             return
-        if ev.button() == Qt.LeftButton and self.tool in ("measure", "constraint", "text", "refpoint"):
+        if ev.button() == Qt.LeftButton and self.tool in ("measure", "constraint", "text", "refpoint", "angle"):
             sp = self.mapToScene(ev.position().toPoint())
             self.win.tool_click(self.tool, sp, self.itemAt(ev.position().toPoint()))
             ev.accept()
@@ -604,9 +964,13 @@ class LabView(QGraphicsView):
             ev.accept()
             return
         if self._band is not None and self._band.isVisible() and self._band_origin is not None:
-            from PySide6.QtCore import QRect
-            self._band.setGeometry(QRect(self._band_origin, ev.position().toPoint()).normalized())
+            g = QRect(self._band_origin, ev.position().toPoint()).normalized()
+            self._band.setGeometry(g)
+            r = QRectF(self.mapToScene(g.topLeft()), self.mapToScene(g.bottomRight())).normalized()
+            self.win.message(f"Export region {r.width():.1f} × {r.height():.1f} mm", 2000)
             return
+        if self.tool == "angle" and self.angle_points and len(self.angle_points) < 3:
+            self.viewport().update()
         super().mouseMoveEvent(ev)
 
     def mouseReleaseEvent(self, ev):
@@ -635,21 +999,60 @@ class LabView(QGraphicsView):
     def _ours(md) -> bool:
         return md.hasFormat(MIME_COMPONENT) or md.hasFormat(MIME_TEMPLATE) or md.hasFormat(MIME_PART)
 
+    def _preview_component(self, md) -> Component | None:
+        from ..model.component import REGISTRY, make_component
+        try:
+            if md.hasFormat(MIME_PART):
+                key = ("part", bytes(md.data(MIME_PART)).decode())
+                if key not in self._preview_cache:
+                    from ..catalog import find
+                    p = find(key[1])
+                    if p is None:
+                        return None
+                    tid, prm = p.component()
+                    self._preview_cache[key] = make_component(tid, name=p.part_no, **prm)
+                return self._preview_cache[key]
+            if md.hasFormat(MIME_COMPONENT):
+                tid = bytes(md.data(MIME_COMPONENT)).decode()
+                if tid not in REGISTRY:
+                    return None
+                key = ("type", tid)
+                if key not in self._preview_cache:
+                    self._preview_cache[key] = make_component(tid)
+                return self._preview_cache[key]
+        except Exception:
+            return None
+        return None
+
     def dragEnterEvent(self, ev):
         if self._ours(ev.mimeData()):
             ev.acceptProposedAction()
+            self.win.begin_insert_preview()
         else:
             super().dragEnterEvent(ev)
 
     def dragMoveEvent(self, ev):
         if self._ours(ev.mimeData()):
             ev.acceptProposedAction()
+            c = self._preview_component(ev.mimeData())
+            if c is not None:
+                wpt = to_world(self.mapToScene(ev.position().toPoint()))
+                self._drag_preview = self.win.insert_preview(c, wpt)
+                self.cursorMoved.emit(*self._drag_preview[1])
+                self.viewport().update()
         else:
             super().dragMoveEvent(ev)
+
+    def dragLeaveEvent(self, ev):
+        self._drag_preview = None
+        self.viewport().update()
+        super().dragLeaveEvent(ev)
 
     def dropEvent(self, ev):
         md = ev.mimeData()
         sp = self.mapToScene(ev.position().toPoint())
+        self._drag_preview = None
+        self.viewport().update()
         if md.hasFormat(MIME_PART):
             self.win.add_catalog_part(bytes(md.data(MIME_PART)).decode(), to_world(sp))
             ev.acceptProposedAction()
@@ -664,39 +1067,131 @@ class LabView(QGraphicsView):
         else:
             super().dropEvent(ev)
 
+    # ----- overlays (screen space, never exported) -----
     def drawForeground(self, qp, rect):
-        """Fixed-position overlay: visualisation scale warning and scale bar."""
-        sim = self.win.scene_model.sim
+        if self._drag_preview is not None:
+            self._paint_drag_preview(qp)
+        if self.tool == "angle" and self.angle_points:
+            self._paint_angle(qp)
+        if self.win.plot_marker is not None:
+            self._paint_plot_marker(qp)
         qp.save()
         qp.resetTransform()
         qp.setRenderHint(QPainter.Antialiasing)
-        y = 10
-        if sim.gaussian and abs(sim.gaussian_scale - 1.0) > 1e-9:
-            txt = f"Gaussian envelope drawn ×{sim.gaussian_scale:g} wider than physical (display only)"
-            f = QFont("Segoe UI", 9)
-            f.setBold(True)
+        if self.win.scene_model.table.show_ruler:
+            self._paint_scale_bar(qp)
+        qp.restore()
+
+    def _paint_drag_preview(self, qp):
+        c, wpt, how, seg, angle = self._drag_preview
+        from .symbols import paint_component as _pc
+        qp.save()
+        if seg is not None:
+            pen = QPen(QColor(47, 134, 214, 150), 6)
+            pen.setCosmetic(True)
+            pen.setCapStyle(Qt.RoundCap)
+            qp.setPen(pen)
+            qp.drawLine(to_scene(*seg.p0), to_scene(*seg.p1))
+        p = to_scene(*wpt)
+        qp.translate(p)
+        qp.rotate(-angle)
+        qp.setOpacity(0.6)
+        rep = self.win.scene_model.view.representation
+        _pc(qp, c, Style(self.win.canvas_dark()), rep == "schematic", laboratory=(rep == "laboratory"))
+        qp.setOpacity(1.0)
+        k = 1.0 / _px_per_unit(qp)
+        pen = QPen(SELECT_COLOR, 1.2)
+        pen.setCosmetic(True)
+        qp.setPen(pen)
+        qp.drawLine(QPointF(-14 * k, 0), QPointF(14 * k, 0))
+        qp.drawLine(QPointF(0, -14 * k), QPointF(0, 14 * k))
+        qp.setBrush(SELECT_COLOR)
+        qp.drawPolygon(QPolygonF([QPointF(22 * k, 0), QPointF(16 * k, -3 * k), QPointF(16 * k, 3 * k)]))
+        qp.restore()
+        # coordinate read-out next to the cursor
+        dev = self.mapFromScene(p)
+        u = self.win.scene_model.view.units
+        txt = f"x {self.win.fmt(wpt[0])}   y {self.win.fmt(wpt[1])}" + (f"   · {how}" if how else "")
+        info = self.win.preview_info
+        lines = [txt] + ([info] if info else [])
+        qp.save()
+        qp.resetTransform()
+        f = QFont("Segoe UI", 8)
+        qp.setFont(f)
+        fm = QFontMetricsF(f)
+        w = max(fm.horizontalAdvance(s) for s in lines) + 12
+        h = fm.height() * len(lines) + 8
+        r = QRectF(dev.x() + 18, dev.y() + 14, w, h)
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(QColor(30, 36, 44, 220))
+        qp.drawRoundedRect(r, 4, 4)
+        qp.setPen(QColor("white"))
+        for i, s in enumerate(lines):
+            qp.drawText(QPointF(r.left() + 6, r.top() + 4 + fm.ascent() + i * fm.height()), s)
+        qp.restore()
+
+    def _paint_angle(self, qp):
+        pts = [self.mapFromScene(to_scene(*p)) for p in self.angle_points]
+        if len(pts) < 3:
+            pts.append(self.mapFromGlobal(QCursor.pos()))
+        qp.save()
+        qp.resetTransform()
+        qp.setRenderHint(QPainter.Antialiasing)
+        pen = QPen(QColor("#c2571a"), 1.4)
+        qp.setPen(pen)
+        for p in pts:
+            qp.drawEllipse(QPointF(p), 3, 3)
+        if len(pts) >= 2:
+            qp.drawLine(QPointF(pts[0]), QPointF(pts[1]))
+        if len(pts) >= 3:
+            qp.drawLine(QPointF(pts[1]), QPointF(pts[2]))
+            v = QPointF(pts[1])
+            a1 = math.degrees(math.atan2(-(pts[0].y() - v.y()), pts[0].x() - v.x()))
+            a2 = math.degrees(math.atan2(-(pts[2].y() - v.y()), pts[2].x() - v.x()))
+            span = (a2 - a1 + 540) % 360 - 180
+            qp.drawArc(QRectF(v.x() - 26, v.y() - 26, 52, 52), int(a1 * 16), int(span * 16))
+            if self.angle_value is not None and len(self.angle_points) == 3:
+                txt = f"{self.angle_value:.2f}°"
+                f = QFont("Segoe UI", 9)
+                f.setWeight(QFont.DemiBold)
+                qp.setFont(f)
+                mid = math.radians(a1 + span / 2)
+                tp = v + QPointF(40 * math.cos(mid), -40 * math.sin(mid))
+                fm = QFontMetricsF(f)
+                r = QRectF(tp.x() - fm.horizontalAdvance(txt) / 2 - 5, tp.y() - fm.height() / 2 - 2,
+                           fm.horizontalAdvance(txt) + 10, fm.height() + 4)
+                qp.setBrush(QColor(255, 255, 255, 230))
+                qp.setPen(QPen(QColor("#c2571a"), 1))
+                qp.drawRoundedRect(r, 3, 3)
+                qp.setPen(QColor("#c2571a"))
+                qp.drawText(r, Qt.AlignCenter, txt)
+        qp.restore()
+
+    def _paint_plot_marker(self, qp):
+        (x, y), label = self.win.plot_marker
+        p = self.mapFromScene(to_scene(x, y))
+        qp.save()
+        qp.resetTransform()
+        qp.setRenderHint(QPainter.Antialiasing)
+        qp.setPen(QPen(QColor("white"), 3))
+        qp.drawEllipse(QPointF(p), 6, 6)
+        qp.setPen(QPen(SELECT_COLOR, 2))
+        qp.drawEllipse(QPointF(p), 6, 6)
+        if label:
+            f = QFont("Segoe UI", 8)
             qp.setFont(f)
-            w = qp.fontMetrics().horizontalAdvance(txt) + 16
+            fm = QFontMetricsF(f)
+            r = QRectF(p.x() + 10, p.y() - fm.height() - 10, fm.horizontalAdvance(label) + 10, fm.height() + 4)
             qp.setPen(Qt.NoPen)
-            qp.setBrush(QColor(211, 84, 0, 220))
-            qp.drawRoundedRect(QRectF(10, y, w, 22), 4, 4)
+            qp.setBrush(QColor(30, 36, 44, 220))
+            qp.drawRoundedRect(r, 3, 3)
             qp.setPen(QColor("white"))
-            qp.drawText(QRectF(10, y, w, 22), Qt.AlignCenter, txt)
-            y += 28
-        if self.win.sim_outdated:
-            f = QFont("Segoe UI", 9)
-            qp.setFont(f)
-            txt = "Simulation results outdated - press F5 to recalculate"
-            w = qp.fontMetrics().horizontalAdvance(txt) + 16
-            qp.setPen(Qt.NoPen)
-            qp.setBrush(QColor(120, 120, 120, 220))
-            qp.drawRoundedRect(QRectF(10, y, w, 22), 4, 4)
-            qp.setPen(QColor("white"))
-            qp.drawText(QRectF(10, y, w, 22), Qt.AlignCenter, txt)
-        # scale bar (bottom left)
+            qp.drawText(r, Qt.AlignCenter, label)
+        qp.restore()
+
+    def _paint_scale_bar(self, qp):
         s = self.scale_factor()  # px per mm
-        target_px = 120
-        mm = target_px / max(s, 1e-12)
+        mm = 120 / max(s, 1e-12)
         nice = 10 ** math.floor(math.log10(mm))
         for m in (1, 2, 5, 10):
             if nice * m * s >= 60:
@@ -704,30 +1199,58 @@ class LabView(QGraphicsView):
                 break
         px = nice * s
         h = self.viewport().height()
-        col = QColor("#e6e9ec") if self.win.dark else QColor("#1d2329")
-        qp.setPen(QPen(col, 2))
-        qp.drawLine(QPointF(14, h - 18), QPointF(14 + px, h - 18))
-        qp.drawLine(QPointF(14, h - 23), QPointF(14, h - 13))
-        qp.drawLine(QPointF(14 + px, h - 23), QPointF(14 + px, h - 13))
-        qp.setFont(QFont("Segoe UI", 8))
+        look = self.scene().look() if self.scene() is not None else None
+        col = look.label if look is not None else QColor("#1d2329")
+        halo = look.label_halo if look is not None else QColor(255, 255, 255, 200)
         label = f"{nice:g} mm" if nice < 1000 else f"{nice / 1000:g} m"
         if nice < 1:
             label = f"{nice * 1000:g} µm"
-        qp.drawText(QPointF(18 + px, h - 14), label)
-        qp.restore()
+        f = QFont("Segoe UI", 8)
+        qp.setFont(f)
+        fm = QFontMetricsF(f)
+        bg = QRectF(8, h - 30, px + fm.horizontalAdvance(label) + 22, 22)
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(halo)
+        qp.drawRoundedRect(bg, 4, 4)
+        qp.setPen(QPen(col, 1.6))
+        y = h - 19
+        qp.drawLine(QPointF(14, y), QPointF(14 + px, y))
+        qp.drawLine(QPointF(14, y - 4), QPointF(14, y + 4))
+        qp.drawLine(QPointF(14 + px, y - 4), QPointF(14 + px, y + 4))
+        qp.drawText(QPointF(20 + px, y + fm.ascent() / 2 - 1), label)
 
 
 class Minimap(QGraphicsView):
-    def __init__(self, scene: LabScene, main: LabView):
+    """Compact overview (bottom-right corner); hidden when the whole setup is in view."""
+
+    def __init__(self, scene: LabScene, main: LabView, win: "MainWindow"):
         super().__init__(scene)
         self.main = main
+        self.win = win
         self.setInteractive(False)
         self.setRenderHints(QPainter.Antialiasing)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setFixedSize(220, 150)
+        self.setFixedSize(176, 112)
         self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
+        self.viewport().setProperty("minimap", True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Mini-map: click or drag to move the view")
         self._bounds = QRectF(-100, -100, 1300, 1000)
+        self.restyle()
+
+    def restyle(self):
+        from . import theme
+        t = theme.tokens()
+        self.setStyleSheet(f"QGraphicsView {{ border: 1px solid {t.border_strong}; border-radius: 4px; "
+                           f"background: {t.panel}; }}")
+
+    def content_rect(self) -> QRectF:
+        """What must be in view for the mini-map to be unnecessary: the setup (or the table if empty)."""
+        r = self.win.setup_rect() if hasattr(self.win, "setup_rect") else None
+        if r is None:
+            r = self.win.table_rect() if self.win.scene_model.table.enabled else self._bounds
+        return r
 
     def refit(self, bounds: QRectF):
         self._bounds = bounds.adjusted(-0.05 * bounds.width(), -0.05 * bounds.height(),
@@ -735,13 +1258,22 @@ class Minimap(QGraphicsView):
         self.fitInView(self._bounds, Qt.KeepAspectRatio)
         self.viewport().update()
 
+    def drawBackground(self, qp, rect):
+        # simplified: surround + table outline (no holes / textures)
+        look = self.scene().look()
+        qp.fillRect(rect, look.surround)
+        t = self.win.scene_model.table
+        if t.enabled:
+            qp.setPen(Qt.NoPen)
+            qp.setBrush(look.table)
+            qp.drawRect(self.win.table_rect())
+
     def drawForeground(self, qp, rect):
         vr = self.main.mapToScene(self.main.viewport().rect()).boundingRect()
-        pen = QPen(QColor("#e67e22"), 0)
+        pen = QPen(SELECT_COLOR, 1.5)
         pen.setCosmetic(True)
-        pen.setWidth(2)
         qp.setPen(pen)
-        qp.setBrush(QColor(230, 126, 34, 40))
+        qp.setBrush(QColor(47, 134, 214, 36))
         qp.drawRect(vr)
 
     def mousePressEvent(self, ev):

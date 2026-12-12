@@ -7,6 +7,7 @@ keeps the editing code simple and every operation reliably undoable.
 """
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
@@ -14,12 +15,14 @@ import time
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import (QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap,
-                           QUndoCommand, QUndoStack)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QInputDialog,
-                               QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QWidget)
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette,
+                           QPixmap, QTransform, QUndoCommand, QUndoStack)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QHBoxLayout,
+                               QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QSizePolicy, QSplitter, QStyle,
+                               QTabWidget, QToolBar, QToolButton, QWidget, QWidgetAction)
 
+from . import icons, theme
 from .. import APP_NAME, __version__
 from ..model import constraints as K
 from ..model import project_io
@@ -27,8 +30,8 @@ from ..model.component import CATEGORIES, REGISTRY, Component, make_component, n
 from ..model.scene import Dimension, DistanceConstraint, Scene, TextAnnotation
 from ..model.simulation import SimResult, beam_distance, simulate
 from ..units import LENGTH_LABELS, LENGTH_UNITS, fmt_length
-from .canvas import (MIME_COMPONENT, ComponentItem, DimensionItem, LabelItem, LabScene, LabView, Minimap,
-                     RaysItem, RotationHandle, TextItem, Z_TEXT, to_scene, to_world)
+from .canvas import (DIM_STYLES, MIME_COMPONENT, ComponentItem, DimensionItem, LabelItem, LabScene, LabView,
+                     Minimap, RaysItem, RotationHandle, TextItem, Z_TEXT, to_scene, to_world)
 from .render_sim import gaussian_batches, ray_batches
 from .symbols import MM
 
@@ -45,6 +48,17 @@ def app_data_dir() -> Path:
     p = Path(base)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def _str_list(v) -> list[str]:
+    if v is None or v == "":
+        return []
+    if isinstance(v, str):
+        return [v]
+    return [str(x) for x in v]
+
+
+LAYOUT_VERSION = 2
 
 
 class SnapshotCommand(QUndoCommand):
@@ -90,9 +104,20 @@ class MainWindow(QMainWindow):
         self.settings = QSettings(settings_path or str(data_dir / "settings.ini"), QSettings.IniFormat)
         self.autosave_dir = data_dir / "autosave"
         self.autosave_dir.mkdir(exist_ok=True)
-        self.dark = self.settings.value("theme", "light") == "dark"
-        self.favorites: list[str] = list(self.settings.value("favorites", []) or [])
-        self.recent_types: list[str] = list(self.settings.value("recent_types", []) or [])
+        self.theme_mode = self.settings.value("theme", "light") or "light"
+        theme.apply_theme(self.theme_mode)
+        self.favorites: list[str] = _str_list(self.settings.value("favorites", []))
+        self.recent_types: list[str] = _str_list(self.settings.value("recent_types", []))
+        self.favorite_parts: list[str] = _str_list(self.settings.value("favorite_parts", []))
+        self.recent_parts: list[str] = _str_list(self.settings.value("recent_parts", []))
+        try:
+            self.type_counts: dict[str, int] = dict(json.loads(self.settings.value("type_counts", "{}") or "{}"))
+        except (TypeError, ValueError):
+            self.type_counts = {}
+        self._canvas_only_state = None
+        self._view_history: list[tuple[float, QPointF]] = []
+        self._anim: QVariantAnimation | None = None
+        self.animations = QGuiApplication.platformName() not in ("offscreen", "minimal")
 
         self.undo_stack = QUndoStack(self)
         self.undo_stack.setUndoLimit(300)
@@ -100,19 +125,16 @@ class MainWindow(QMainWindow):
 
         self.lab = LabScene(self)
         self.view = LabView(self.lab, self)
-        self.setCentralWidget(self.view)
         self.rays_item = RaysItem("rays")
         self.gauss_item = RaysItem("gaussian")
         self.lab.addItem(self.rays_item)
         self.lab.addItem(self.gauss_item)
         self.handle = RotationHandle(self)
         self.lab.addItem(self.handle)
-        self.minimap = Minimap(self.lab, self.view)
-        self.minimap.setParent(self.view)
-        self.minimap.setStyleSheet("border: 1px solid #888;")
+        self.minimap = Minimap(self.lab, self.view, self)
+        self.minimap.setParent(self.view.viewport())
         self.view.cursorMoved.connect(self.on_cursor_moved)
-        # 100 % = true size on a 96-dpi screen (1 mm = 3.78 px)
-        self.view.zoomChanged.connect(lambda s: self.zoom_label.setText(f"zoom {s * 100 / 3.78:.3g} % of true size"))
+        self.view.zoomChanged.connect(self._on_zoom_changed)
 
         self.sim_timer = QTimer(self)
         self.sim_timer.setSingleShot(True)
@@ -130,10 +152,17 @@ class MainWindow(QMainWindow):
         self._build_toolbars()
         self._build_statusbar()
         self.apply_theme()
-        self.resize(1500, 920)
+        scr = QGuiApplication.primaryScreen()
+        av = scr.availableGeometry() if scr is not None else None
+        if av is not None:
+            self.resize(min(1600, av.width() - 40), min(960, av.height() - 40))
+        else:
+            self.resize(1500, 920)
+        self._restore_layout()
+        self.nav.btns["minimap"].setChecked(self.a_minimap.isChecked())
         self.full_sync()
         self.run_simulation()
-        QTimer.singleShot(0, self.fit_all)
+        QTimer.singleShot(0, lambda: self.fit_all(animate=False))
         self.update_title()
         self._lock_file = self.autosave_dir / "session.lock"
         if restore_prompt:
@@ -150,14 +179,50 @@ class MainWindow(QMainWindow):
 
     def _build_panels(self):
         from .catalog_panel import CatalogPanel
-        from .panels import LayersPanel, LibraryPanel, PropertiesPanel, ResultsPanel
+        from .drawer import AnalysisDrawer
+        from .library import LeftSidebar, LibraryPanel, MyPartsPanel
+        from .overlays import EmptyState, ExaggerationBadge, NavControls, OutdatedBadge
+        from .panels import LayersPanel, PropertiesPanel, ResultsPanel
         from .plots import PlotPanel
         self.library = LibraryPanel(self)
         self.catalog = CatalogPanel(self)
+        self.my_parts = MyPartsPanel(self)
+        self.sidebar = LeftSidebar(self, self.library, self.catalog, self.my_parts)
         self.props = PropertiesPanel(self)
         self.layers_panel = LayersPanel(self)
         self.results = ResultsPanel(self)
         self.plots = PlotPanel(self)
+
+        # central area: vertical tool strip | canvas over the collapsible analysis drawer
+        central = QWidget()
+        hl = QHBoxLayout(central)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        self.tool_strip = QToolBar("Tools")
+        self.tool_strip.setObjectName("tool_strip")
+        self.tool_strip.setOrientation(Qt.Vertical)
+        self.tool_strip.setProperty("role", "tools")
+        self.tool_strip.setIconSize(QSize(20, 20))
+        self.tool_strip.setMovable(False)
+        hl.addWidget(self.tool_strip)
+        self.vsplit = QSplitter(Qt.Vertical)
+        self.vsplit.setChildrenCollapsible(False)
+        self.vsplit.setHandleWidth(1)
+        self.vsplit.addWidget(self.view)
+        self.drawer = AnalysisDrawer(self, self.vsplit)
+        self.vsplit.addWidget(self.drawer)
+        self.vsplit.setStretchFactor(0, 1)
+        self.vsplit.setStretchFactor(1, 0)
+        hl.addWidget(self.vsplit, 1)
+        self.setCentralWidget(central)
+        self.drawer.add_page("plots", "Beam plots", self.plots)
+        self.drawer.add_page("cavities", "Mode matching", self.results.cav)
+        self.drawer.add_page("warnings", "Diagnostics", self.results.warn)
+        self.drawer.add_page("detectors", "Detectors & fibres", self.results.det)
+        self.drawer.add_page("constraints", "Constraints", self.results.con)
+        self.drawer.pageChanged.connect(lambda k: self.plots.refresh_if_dirty() if k == "plots" else None)
+        self.drawer.toggled.connect(lambda v: self.plots.refresh_if_dirty() if v and self.drawer.current() == "plots"
+                                    else None)
 
         def dock(title, w, area, name):
             d = QDockWidget(title, self)
@@ -168,22 +233,20 @@ class MainWindow(QMainWindow):
             self.addDockWidget(area, d)
             return d
 
-        self.dock_library = dock("Component library", self.library, Qt.LeftDockWidgetArea, "library")
-        self.dock_catalog = dock("Parts catalogue (Thorlabs)", self.catalog, Qt.LeftDockWidgetArea, "catalog")
-        self.tabifyDockWidget(self.dock_library, self.dock_catalog)
-        self.dock_library.raise_()
-        self.dock_props = dock("Properties", self.props, Qt.RightDockWidgetArea, "properties")
-        self.dock_layers = dock("Layers", self.layers_panel, Qt.RightDockWidgetArea, "layers")
+        self.dock_library = dock("Library", self.sidebar, Qt.LeftDockWidgetArea, "library_v2")
+        self.dock_catalog = self.dock_library          # the catalogue is a page of the library sidebar
+        self.dock_props = dock("Inspector", self.props, Qt.RightDockWidgetArea, "inspector_v2")
+        self.dock_layers = dock("Layers", self.layers_panel, Qt.RightDockWidgetArea, "layers_v2")
         self.tabifyDockWidget(self.dock_props, self.dock_layers)
         self.dock_props.raise_()
-        self.dock_results = dock("Analysis results", self.results, Qt.BottomDockWidgetArea, "results")
-        self.dock_plots = dock("Beam plots", self.plots, Qt.BottomDockWidgetArea, "plots")
-        self.tabifyDockWidget(self.dock_results, self.dock_plots)
-        self.dock_results.raise_()
-        self.dock_plots.visibilityChanged.connect(lambda v: v and self.plots.refresh())
-        self.resizeDocks([self.dock_library], [260], Qt.Horizontal)
-        self.resizeDocks([self.dock_props], [340], Qt.Horizontal)
-        self.resizeDocks([self.dock_results], [250], Qt.Vertical)
+        self.resizeDocks([self.dock_library], [300], Qt.Horizontal)
+        self.resizeDocks([self.dock_props], [320], Qt.Horizontal)
+
+        vp = self.view.viewport()
+        self.nav = NavControls(self, vp)
+        self.empty_state = EmptyState(self, vp)
+        self.badge = ExaggerationBadge(vp)
+        self.outdated = OutdatedBadge(vp)
 
     def _act(self, text, slot=None, shortcut=None, checkable=False, checked=False, tip="", icon=None):
         a = QAction(text, self)
@@ -193,11 +256,14 @@ class MainWindow(QMainWindow):
         if checkable:
             a.setCheckable(True)
             a.setChecked(checked)
-        if tip:
-            a.setToolTip(tip)
-            a.setStatusTip(tip)
+        if tip or shortcut:
+            sc = a.shortcut().toString(QKeySequence.NativeText) if shortcut else ""
+            full = (tip or text.replace("&", "").replace("…", "")) + (f"  ({sc})" if sc else "")
+            a.setToolTip(full)
+            a.setStatusTip(tip or full)
         if icon is not None:
-            a.setIcon(self.style().standardIcon(icon))
+            a.setIcon(icons.icon(icon))
+            self._icon_actions[a] = icon
         if slot is not None:
             (a.toggled if checkable else a.triggered).connect(slot)
         self.addAction(a)
@@ -206,19 +272,22 @@ class MainWindow(QMainWindow):
     def _build_actions(self):
         sim = self.scene_model.sim
         A = self._act
-        self.a_new = A("&New", self.new_project, "Ctrl+N", icon=QStyle.SP_FileIcon)
-        self.a_open = A("&Open…", self.open_project, "Ctrl+O", icon=QStyle.SP_DialogOpenButton)
-        self.a_save = A("&Save", self.save_project, "Ctrl+S", icon=QStyle.SP_DialogSaveButton)
+        self._icon_actions = {}
+        self.a_new = A("&New", self.new_project, "Ctrl+N", tip="New project", icon="new")
+        self.a_open = A("&Open…", self.open_project, "Ctrl+O", tip="Open project", icon="open")
+        self.a_save = A("&Save", self.save_project, "Ctrl+S", tip="Save project", icon="save")
         self.a_save_as = A("Save &as…", self.save_project_as, "Ctrl+Shift+S")
-        self.a_export = A("&Export image…", self.export_dialog, "Ctrl+E", tip="PNG / SVG / PDF export")
+        self.a_export = A("&Export image…", self.export_dialog, "Ctrl+E", tip="Export PNG / SVG / PDF", icon="export")
         self.a_export_data = A("Export simulation data (CSV/JSON)…", self.export_data)
         self.a_quit = A("&Quit", self.close, "Ctrl+Q")
         self.a_undo = self.undo_stack.createUndoAction(self, "&Undo")
         self.a_undo.setShortcut(QKeySequence.Undo)
-        self.a_undo.setIcon(self.style().standardIcon(QStyle.SP_ArrowBack))
+        self.a_undo.setIcon(icons.icon("undo"))
+        self._icon_actions[self.a_undo] = "undo"
         self.a_redo = self.undo_stack.createRedoAction(self, "&Redo")
         self.a_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
-        self.a_redo.setIcon(self.style().standardIcon(QStyle.SP_ArrowForward))
+        self.a_redo.setIcon(icons.icon("redo"))
+        self._icon_actions[self.a_redo] = "redo"
         self.addAction(self.a_undo)
         self.addAction(self.a_redo)
         self.a_cut = A("Cu&t", self.cut, "Ctrl+X")
@@ -229,60 +298,99 @@ class MainWindow(QMainWindow):
         self.a_selall = A("Select &all", self.select_all, "Ctrl+A")
         self.a_group = A("&Group", self.group_selection, "Ctrl+G")
         self.a_ungroup = A("&Ungroup", self.ungroup_selection, "Ctrl+Shift+G")
-        self.a_lock = A("Lock / unlock", self.toggle_lock, "Ctrl+L")
+        self.a_lock = A("Lock / unlock", self.toggle_lock, "Ctrl+L", icon="lock")
         self.a_front = A("Bring to front", lambda: self.z_order(+1), "Ctrl+]")
         self.a_back = A("Send to back", lambda: self.z_order(-1), "Ctrl+[")
-        self.a_place = A("Place relative to…", self.place_relative_dialog, "Ctrl+P",
-                         tip="Position the selection at a distance from another component (absolute direction or along the beam)")
-        self.a_constraint = A("Add distance constraint…", self.constraint_dialog, "Ctrl+K")
+        self.a_place = A("Place relative to…", self.place_relative_dialog, "Ctrl+P", icon="place",
+                         tip="Position the selection at a distance from another component (absolute direction or "
+                             "along the beam)")
+        self.a_constraint = A("Add distance constraint…", self.constraint_dialog, "Ctrl+K", icon="constraint")
         self.a_assembly = A("Save selection as assembly…", self.save_assembly)
-        # tools
+        # tools (vertical strip)
         self.tool_group = QActionGroup(self)
         self.tool_actions = {}
-        for name, label, key, tip in (("select", "Select", "V", "Select / move (drag), rubber band selection"),
-                                      ("pan", "Pan", "H", "Pan the view (also: middle mouse, Space+drag)"),
-                                      ("measure", "Measure", "M", "Click two components or points to add a dimension"),
-                                      ("constraint", "Constraint", "C", "Click two components to add a distance constraint"),
-                                      ("text", "Text", "T", "Click to place a text annotation"),
-                                      ("export_region", "Export region", "X", "Drag a rectangle to export exactly that region")):
-            a = A(label, (lambda _=False, n=name: self.set_tool(n)), key, checkable=True, checked=(name == "select"), tip=tip)
+        for name, label, key, tip, ic in (
+                ("select", "Select", "V", "Select, move (drag) and rubber-band select", "select"),
+                ("pan", "Pan", "H", "Pan the view (also: middle mouse, Space+drag)", "pan"),
+                ("measure", "Measure distance", "M", "Click two components or points to add a dimension", "measure"),
+                ("angle", "Measure angle", "A", "Click three points (vertex second) to measure an angle", "angle"),
+                ("constraint", "Distance constraint", "C", "Click two components to add a distance constraint",
+                 "constraint"),
+                ("text", "Text", "T", "Click to place a text annotation", "text"),
+                ("refpoint", "Reference point", "P", "Click to place a labelled reference marker", "refpoint"),
+                ("export_region", "Export region", "X", "Drag a rectangle to export exactly that region", "region")):
+            a = A(label, (lambda _=False, n=name: self.set_tool(n)), key, checkable=True, checked=(name == "select"),
+                  tip=tip, icon=ic)
             self.tool_group.addAction(a)
             self.tool_actions[name] = a
+        self.measure_mode_key = "ref"
         # simulation toggles
         self.a_simulate = A("Simulate now", self.run_simulation, "F5", tip="Run ray tracing and Gaussian propagation",
-                            icon=QStyle.SP_BrowserReload)
+                            icon="simulate")
         self.a_auto = A("Automatic simulation", self.set_auto, checkable=True, checked=sim.auto,
-                        tip="Recalculate after every change")
-        self.a_rays = A("Show rays", lambda v: self.set_sim("rays", v), "Ctrl+1", True, sim.rays)
+                        tip="Recalculate after every change", icon="auto")
+        self.a_rays = A("Rays", lambda v: self.set_sim("rays", v), "Ctrl+1", True, sim.rays,
+                        tip="Show the traced central rays", icon="rays")
         self.a_multi = A("Multi-ray bundle", lambda v: self.set_sim("multi_ray", v), "Ctrl+2", True, sim.multi_ray,
-                         tip="Trace auxiliary rays of each source (geometric bundle)")
-        self.a_gauss = A("Gaussian beam propagation", lambda v: self.set_sim("gaussian", v), "Ctrl+3", True, sim.gaussian,
-                         tip="Propagate Gaussian beams (ABCD, q parameter) along all chief rays")
-        self.a_sag = A("Show sagittal envelope", lambda v: self.set_sim("gaussian_sagittal", v), None, True,
-                       sim.gaussian_sagittal, tip="Draw the sagittal (vertical) instead of the tangential (table-plane) beam radius")
+                         tip="Trace auxiliary rays of each source (geometric bundle)", icon="multiray")
+        self.a_gauss = A("Gaussian", lambda v: self.set_sim("gaussian", v), "Ctrl+3", True, sim.gaussian,
+                         tip="Gaussian beam propagation (ABCD, q parameter) along all chief rays", icon="gaussian")
+        self.a_sag = A("Show sagittal plane", lambda v: self.set_sim("gaussian_sagittal", v), None, True,
+                       sim.gaussian_sagittal,
+                       tip="Draw the sagittal (vertical) instead of the tangential (table-plane) beam radius")
         self.a_int = A("Intensity gradient", lambda v: self.set_sim("intensity", v), None, True, sim.intensity)
-        self.a_waist = A("Mark waists", lambda v: self.set_sim("show_waists", v), None, True, sim.show_waists)
+        self.a_waist = A("Waist markers", lambda v: self.set_sim("show_waists", v), None, True, sim.show_waists)
         self.a_arrows = A("Direction arrows", lambda v: self.set_sim("show_arrows", v), None, True, sim.show_arrows)
-        self.a_cavmode = A("Show cavity eigenmodes", lambda v: self.set_sim("show_cavity_modes", v), None, True,
+        self.a_cavmode = A("Cavity eigenmodes", lambda v: self.set_sim("show_cavity_modes", v), None, True,
                            sim.show_cavity_modes)
         # view
-        self.a_fit = A("Fit all", self.fit_all, "F", icon=QStyle.SP_DesktopIcon)
-        self.a_zoom_in = A("Zoom in", lambda: self.view.zoom_by(1.25), "Ctrl++")
-        self.a_zoom_out = A("Zoom out", lambda: self.view.zoom_by(0.8), "Ctrl+-")
-        self.a_zoom_sel = A("Zoom to selection", self.zoom_selection, "Shift+F")
-        self.a_dark = A("Dark theme", self.set_dark, None, True, self.dark)
-        self.a_scaled = A("True-scale component outlines", self.set_scaled, None, True,
-                          self.scene_model.view.representation == "scaled",
-                          tip="Off: schematic symbols with minimum visible size; on: mechanical outlines to scale")
+        self.a_fit = A("Fit setup", self.fit_setup, "F", tip="Fit the components and beams into the view", icon="fit")
+        self.a_fit_table = A("Fit optical table", self.fit_table, "Ctrl+0", icon="fit_table")
+        self.a_zoom_sel = A("Fit selection", self.zoom_selection, "Shift+F", icon="fit_sel")
+        self.a_prev_view = A("Previous view", self.previous_view, "Backspace", icon="prev_view")
+        self.a_zoom_in = A("Zoom in", lambda: self.view.zoom_by(1.25), "Ctrl++", icon="zoom_in")
+        self.a_zoom_out = A("Zoom out", lambda: self.view.zoom_by(0.8), "Ctrl+-", icon="zoom_out")
         self.a_snap = A("Snapping", lambda v: self.set_snap("enabled", v), "S", True, self.scene_model.snap.enabled,
-                        tip="Snap to holes, beams and components (hold Alt while dragging to suspend)")
-        self.a_minimap = A("Mini-map", lambda v: self.minimap.setVisible(v), None, True, True)
+                        tip="Snap to holes, beams and components (hold Alt while dragging to suspend)", icon="magnet")
+        self.a_minimap = A("Mini-map", self.set_minimap, None, True,
+                           self.settings.value("minimap", "true") in (True, "true"), icon="minimap")
+        self.a_canvas_only = A("Canvas only\tTab", self.toggle_canvas_only, None, True, False,
+                               tip="Hide sidebars, toolbars and the analysis drawer (Tab on the canvas)",
+                               icon="canvas_only")
+        self.a_drawer = A("Analysis drawer", lambda: self.drawer.toggle(), "Ctrl+J",
+                          tip="Expand or collapse the analysis drawer", icon="analysis")
+        self.a_left = A("Library sidebar", None, "Ctrl+Shift+L", True, True, icon="panel_left")
+        self.a_right = A("Inspector sidebar", None, "Ctrl+Shift+I", True, True, icon="panel_right")
+        self.a_table = A("Table && workspace settings…", self.table_dialog, icon="settings")
+        self.a_simset = A("Simulation settings…", self.sim_settings_dialog, icon="settings")
+        # theme (application) - independent of the table appearance
+        self.theme_group = QActionGroup(self)
+        self.theme_actions = {}
+        for key, label in (("light", "Light"), ("dark", "Dark"), ("system", "Follow system")):
+            a = QAction(label, self, checkable=True, checked=(self.theme_mode == key))
+            a.triggered.connect(lambda _=False, k=key: self.set_theme(k))
+            self.theme_group.addAction(a)
+            self.theme_actions[key] = a
+        self.a_dark = A("Dark interface", lambda v: self.set_theme("dark" if v else "light"), None, True, self.dark,
+                        tip="Toggle the dark application theme (the optical table keeps its own appearance)",
+                        icon="theme")
+        # representation of components
+        self.rep_group = QActionGroup(self)
+        self.rep_actions = {}
+        for key, label, tip in (("schematic", "Schematic symbols", "Clean symbols with a minimum visible size"),
+                                ("laboratory", "Laboratory (true scale + mounts)",
+                                 "True-scale components with posts and mounts"),
+                                ("scaled", "Physical geometry", "True-scale optical surfaces, apertures and thicknesses")):
+            a = QAction(label, self, checkable=True, checked=(self.scene_model.view.representation == key))
+            a.setStatusTip(tip)
+            a.triggered.connect(lambda _=False, k=key: self.set_representation(k))
+            self.rep_group.addAction(a)
+            self.rep_actions[key] = a
         # analysis
         self.a_opt = A("Optimise mode matching…", self.optimizer_dialog, "Ctrl+Shift+O")
         self.a_tol = A("Tolerance analysis…", self.tolerance_dialog)
         self.a_knife = A("Import knife-edge measurement…", self.knife_edge_dialog)
-        self.a_table = A("Table && workspace settings…", self.table_dialog)
-        self.a_simset = A("Simulation settings…", self.sim_settings_dialog)
+        self.a_find_part = A("Find vendor part (Thorlabs)…", lambda: self.show_catalog(), "Ctrl+Shift+F", icon="catalog")
 
     def _build_menus(self):
         mb = self.menuBar()
@@ -311,9 +419,17 @@ class MainWindow(QMainWindow):
         for a in (self.a_place, self.a_constraint, self.a_assembly):
             m.addAction(a)
         m = mb.addMenu("&View")
-        for a in (self.a_fit, self.a_zoom_sel, self.a_zoom_in, self.a_zoom_out, None, self.a_dark, self.a_scaled,
-                  self.a_minimap, None, self.a_table):
-            m.addSeparator() if a is None else m.addAction(a)
+        for a in (self.a_fit, self.a_fit_table, self.a_zoom_sel, self.a_prev_view, self.a_zoom_in, self.a_zoom_out):
+            m.addAction(a)
+        m.addSeparator()
+        mr = m.addMenu("Component &representation")
+        for a in self.rep_actions.values():
+            mr.addAction(a)
+        self.m_table_look = m.addMenu("&Table appearance")
+        self._fill_table_menu(self.m_table_look)
+        mt = m.addMenu("Interface &theme")
+        for a in self.theme_actions.values():
+            mt.addAction(a)
         mu = m.addMenu("Display &units")
         g = QActionGroup(self)
         for u in LENGTH_UNITS:
@@ -322,42 +438,47 @@ class MainWindow(QMainWindow):
             g.addAction(a)
             mu.addAction(a)
         m.addSeparator()
-        for d in (self.dock_library, self.dock_catalog, self.dock_props, self.dock_layers, self.dock_results,
-                  self.dock_plots):
-            m.addAction(d.toggleViewAction())
+        for a in (self.a_left, self.a_right, self.a_drawer, self.a_minimap, self.a_canvas_only):
+            m.addAction(a)
+        m.addAction(self.dock_layers.toggleViewAction())
+        m.addSeparator()
+        m.addAction(self.a_table)
+        m = mb.addMenu("&Insert")
+        for tid in ("laser", "thin_lens_pos", "plano_convex", "achromat", "plane_mirror", "concave_mirror",
+                    "cube_bs", "pbs", "hwp", "iris", "screen", "camera", "fabry_perot"):
+            if tid in REGISTRY:
+                m.addAction(REGISTRY[tid].name).triggered.connect(lambda _=False, t=tid: self.insert_entry("type", t))
+        m.addSeparator()
+        m.addAction(self.a_find_part)
+        a = QAction("Search component library…", self, shortcut="Ctrl+Shift+K")
+        a.triggered.connect(self.focus_library_search)
+        self.addAction(a)
+        m.addAction(a)
+        m.addSeparator()
+        for k in ("text", "refpoint", "measure", "angle"):
+            m.addAction(self.tool_actions[k])
+        m.addAction(self.a_constraint)
         m = mb.addMenu("&Tools")
         for a in self.tool_actions.values():
             m.addAction(a)
-        m.addSeparator()
-        a = QAction("Find vendor part (Thorlabs)…", self, shortcut="Ctrl+Shift+F")
-        a.triggered.connect(self.show_catalog)
-        m.addAction(a)
+        self.m_measure_mode = m.addMenu("Distance definition for measurements")
+        self._fill_measure_menu(self.m_measure_mode)
         m.addSeparator()
         m.addAction(self.a_snap)
         ms = m.addMenu("Snap targets")
-        for key, label in (("holes", "Table holes"), ("grid", "Grid"), ("beam", "Beam paths"),
-                           ("components", "Component axes (align x / y)")):
-            a = QAction(label, self, checkable=True, checked=getattr(self.scene_model.snap, key))
-            a.toggled.connect(lambda v, k=key: self.set_snap(k, v))
-            ms.addAction(a)
-        mp = ms.addMenu("Point snapped to holes")
-        g2 = QActionGroup(self)
-        for key, label in (("mount", "Mechanical mount point"), ("ref", "Optical reference point")):
-            a = QAction(label, self, checkable=True, checked=self.scene_model.snap.snap_point == key)
-            a.triggered.connect(lambda _=False, k=key: self.set_snap("snap_point", k))
-            g2.addAction(a)
-            mp.addAction(a)
+        self._fill_snap_menu(ms)
         m = mb.addMenu("&Simulation")
-        for a in (self.a_simulate, self.a_auto, None, self.a_rays, self.a_multi, None, self.a_gauss, self.a_sag,
-                  self.a_int, self.a_waist, self.a_arrows, self.a_cavmode, None, self.a_simset):
+        for a in (self.a_simulate, self.a_auto, None, self.a_rays, self.a_multi, self.a_arrows, None, self.a_gauss,
+                  self.a_sag, self.a_int, self.a_waist, self.a_cavmode, None, self.a_simset):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("&Analysis")
-        a = QAction("Beam plots", self)
-        a.triggered.connect(lambda: (self.dock_plots.show(), self.dock_plots.raise_()))
-        m.addAction(a)
-        a = QAction("Resonators && mode matching", self)
-        a.triggered.connect(lambda: (self.dock_results.show(), self.dock_results.raise_(), self.results.show_tab("cavities")))
-        m.addAction(a)
+        for key, title in (("plots", "Beam plots"), ("cavities", "Resonators && mode matching"),
+                           ("warnings", "Diagnostics && warnings"), ("detectors", "Detectors && fibres"),
+                           ("constraints", "Constraints")):
+            a = QAction(title, self)
+            a.triggered.connect(lambda _=False, k=key: self.drawer.open(k))
+            m.addAction(a)
+        m.addAction(self.a_drawer)
         m.addSeparator()
         for a in (self.a_opt, self.a_tol, self.a_knife):
             m.addAction(a)
@@ -371,6 +492,73 @@ class MainWindow(QMainWindow):
         a = QAction("About", self)
         a.triggered.connect(self.show_about)
         m.addAction(a)
+        self.a_left.toggled.connect(lambda v: self.dock_library.setVisible(v))
+        self.a_right.toggled.connect(lambda v: (self.dock_props.setVisible(v), self.dock_layers.setVisible(v)))
+        self.dock_library.visibilityChanged.connect(lambda v: self._sync_check(self.a_left, self.dock_library))
+        self.dock_props.visibilityChanged.connect(lambda v: self._sync_check(self.a_right, self.dock_props,
+                                                                             self.dock_layers))
+
+    def _sync_check(self, action, *docks):
+        if self._canvas_only_state is not None:
+            return
+        v = any(not d.isHidden() for d in docks)
+        if action.isChecked() != v:
+            action.blockSignals(True)
+            action.setChecked(v)
+            action.blockSignals(False)
+
+    def _fill_table_menu(self, m: QMenu):
+        g = QActionGroup(self)
+        self.table_style_actions = {}
+        for key, label in (("optical_table", "Light stainless optical table"), ("dark", "Dark optical table"),
+                           ("breadboard", "Aluminium breadboard"), ("grid", "Engineering grid"),
+                           ("white", "Plain schematic (white)")):
+            a = QAction(label, self, checkable=True, checked=(self.scene_model.table.style == key))
+            a.triggered.connect(lambda _=False, k=key: self.set_table_style(k))
+            g.addAction(a)
+            m.addAction(a)
+            self.table_style_actions[key] = a
+        m.addSeparator()
+        a = QAction("Show optical table", self, checkable=True, checked=self.scene_model.table.enabled)
+        a.toggled.connect(lambda v: self.set_table_attr("enabled", v))
+        m.addAction(a)
+        self.a_table_visible = a
+        a = QAction("Coordinate axes", self, checkable=True, checked=self.scene_model.table.show_axes)
+        a.toggled.connect(lambda v: self.set_table_attr("show_axes", v))
+        m.addAction(a)
+        self.a_axes = a
+        a = QAction("Grid overlay", self, checkable=True, checked=self.scene_model.table.show_grid)
+        a.toggled.connect(lambda v: self.set_table_attr("show_grid", v))
+        m.addAction(a)
+        self.a_grid = a
+        m.addSeparator()
+        m.addAction(self.a_table)
+
+    def _fill_snap_menu(self, ms: QMenu):
+        for key, label in (("holes", "Table holes"), ("grid", "Grid"), ("beam", "Beam paths"),
+                           ("components", "Component axes (align x / y)")):
+            a = QAction(label, self, checkable=True, checked=getattr(self.scene_model.snap, key))
+            a.toggled.connect(lambda v, k=key: self.set_snap(k, v))
+            ms.addAction(a)
+        mp = ms.addMenu("Point snapped to holes")
+        g2 = QActionGroup(self)
+        for key, label in (("mount", "Mechanical mount point"), ("ref", "Optical reference point")):
+            a = QAction(label, self, checkable=True, checked=self.scene_model.snap.snap_point == key)
+            a.triggered.connect(lambda _=False, k=key: self.set_snap("snap_point", k))
+            g2.addAction(a)
+            mp.addAction(a)
+
+    def _fill_measure_menu(self, m: QMenu):
+        g = QActionGroup(self)
+        for k, v in K.MODE_LABELS.items():
+            a = QAction(v, self, checkable=True, checked=(k == self.measure_mode_key))
+            a.triggered.connect(lambda _=False, k=k: self.set_measure_mode(k))
+            g.addAction(a)
+            m.addAction(a)
+
+    def set_measure_mode(self, key: str):
+        self.measure_mode_key = key
+        self.message(f"Measurements use: {K.MODE_LABELS.get(key, key)}", 4000)
 
     def _align_menu(self, m: QMenu):
         for key, label in (("left", "Align left"), ("right", "Align right"), ("top", "Align top"),
@@ -400,103 +588,324 @@ class MainWindow(QMainWindow):
         a.triggered.connect(self.set_angle_dialog)
         m.addAction(a)
 
+    def _menu_button(self, tb: QToolBar, action: QAction, menu: QMenu, text: bool = False):
+        tb.addAction(action)
+        b = tb.widgetForAction(action)
+        action.setMenu(menu)
+        if isinstance(b, QToolButton):
+            b.setPopupMode(QToolButton.MenuButtonPopup)
+            if text:
+                b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        return b
+
     def _build_toolbars(self):
         tb = QToolBar("Main", self)
-        tb.setObjectName("tb_main")
-        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.setObjectName("tb_main_v2")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(20, 20))
+        tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.addToolBar(tb)
+        self.main_toolbar = tb
         for a in (self.a_new, self.a_open, self.a_save, None, self.a_undo, self.a_redo, None):
             tb.addSeparator() if a is None else tb.addAction(a)
-        for a in self.tool_actions.values():
-            tb.addAction(a)
+        ms = QMenu(self)
+        self._fill_snap_menu(ms)
+        self._menu_button(tb, self.a_snap, ms)
+        mf = QMenu(self)
+        for a in (self.a_fit, self.a_fit_table, self.a_zoom_sel, self.a_prev_view):
+            mf.addAction(a)
+        self._menu_button(tb, self.a_fit, mf)
+        mt = QMenu(self)
+        self._fill_table_menu(mt)
+        self.a_table_btn = QAction(icons.icon("table"), "Table", self)
+        self._icon_actions[self.a_table_btn] = "table"
+        self.a_table_btn.setToolTip("Optical table appearance and settings")
+        self.a_table_btn.triggered.connect(self.table_dialog)
+        self._menu_button(tb, self.a_table_btn, mt)
         tb.addSeparator()
-        tb.addAction(self.a_snap)
-        tb.addAction(self.a_fit)
-        tb2 = QToolBar("Simulation", self)
-        tb2.setObjectName("tb_sim")
-        self.addToolBar(tb2)
-        for a in (self.a_simulate, self.a_auto, None, self.a_rays, self.a_multi, self.a_gauss):
-            tb2.addSeparator() if a is None else tb2.addAction(a)
-        tb2.addWidget(QLabel(" envelope ×"))
+        for a in (self.a_simulate, self.a_auto):
+            tb.addAction(a)
+        mr = QMenu(self)
+        for a in (self.a_multi, self.a_arrows):
+            mr.addAction(a)
+        self._menu_button(tb, self.a_rays, mr, text=True)
+        mg = QMenu(self)
+        for a in (self.a_int, self.a_waist, self.a_cavmode, None, self.a_sag):
+            mg.addSeparator() if a is None else mg.addAction(a)
+        mg.addSeparator()
+        wa = QWidgetAction(self)
+        w = QWidget()
+        hl = QHBoxLayout(w)
+        hl.setContentsMargins(24, 2, 10, 2)
+        hl.addWidget(QLabel("Envelope drawn ×"))
         self.scale_spin = QDoubleSpinBox()
         self.scale_spin.setDecimals(1)
         self.scale_spin.setRange(1.0, 1000.0)
         self.scale_spin.setValue(self.scene_model.sim.gaussian_scale)
-        self.scale_spin.setToolTip("Visual exaggeration of the drawn Gaussian beam radius (display only, "
-                                   "never used in calculations). 1 = true scale.")
+        self.scale_spin.setToolTip("Visual exaggeration of the drawn Gaussian beam radius (display only, never used "
+                                   "in calculations). 1 = true scale.")
         self.scale_spin.valueChanged.connect(lambda v: self.set_sim("gaussian_scale", float(v)))
-        tb2.addWidget(self.scale_spin)
-        tb2.addAction(self.a_sag)
-        tb2.addAction(self.a_int)
-        tb2.addSeparator()
-        tb2.addWidget(QLabel(" Units "))
+        hl.addWidget(self.scale_spin)
+        wa.setDefaultWidget(w)
+        mg.addAction(wa)
+        mg.addSeparator()
+        mg.addAction(self.a_simset)
+        self._menu_button(tb, self.a_gauss, mg, text=True)
+        tb.addSeparator()
+        ma = QMenu(self)
+        for key, title in (("plots", "Beam plots"), ("cavities", "Mode matching"), ("warnings", "Diagnostics"),
+                           ("detectors", "Detectors && fibres"), ("constraints", "Constraints")):
+            ma.addAction(title).triggered.connect(lambda _=False, k=key: self.drawer.open(k))
+        ma.addSeparator()
+        for a in (self.a_opt, self.a_tol):
+            ma.addAction(a)
+        self.a_drawer.setIconText("Analysis")
+        self._menu_button(tb, self.a_drawer, ma, text=True)
+        me = QMenu(self)
+        me.addAction(self.a_export)
+        me.addAction(self.tool_actions["export_region"])
+        me.addAction(self.a_export_data)
+        self.a_export.setIconText("Export")
+        self._menu_button(tb, self.a_export, me, text=True)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+        tb.addAction(self.a_find_part)
+        tb.addSeparator()
+        for a in (self.a_left, self.a_right, self.a_canvas_only, self.a_dark):
+            tb.addAction(a)
+        # vertical tool strip
+        for name, a in self.tool_actions.items():
+            self.tool_strip.addAction(a)
+            if name == "pan":
+                self.tool_strip.addSeparator()
+            if name == "measure":
+                b = self.tool_strip.widgetForAction(a)
+                mm = QMenu(self)
+                mm.addSection("Distance definition")
+                self._fill_measure_menu(mm)
+                b.setMenu(mm)
+                b.setPopupMode(QToolButton.DelayedPopup)
+                b.setToolTip(b.toolTip() + "\nHold the button to choose the distance definition")
+            if name == "refpoint":
+                self.tool_strip.addSeparator()
+        self.tool_strip.addSeparator()
+        self.tool_strip.addAction(self.a_place)
+
+    def _build_statusbar(self):
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        self.pos_label = QLabel("x —   y —")
+        self.pos_label.setMinimumWidth(210)
+        self.pos_label.setToolTip("Cursor position in table coordinates")
+        self.zoom_label = QLabel("")
+        self.sel_label = QLabel("")
         self.units_combo = QComboBox()
         for u in LENGTH_UNITS:
             self.units_combo.addItem(LENGTH_LABELS[u], u)
         self.units_combo.setCurrentIndex(list(LENGTH_UNITS).index(self.scene_model.view.units))
         self.units_combo.currentIndexChanged.connect(lambda i: self.set_units(self.units_combo.itemData(i)))
-        tb2.addWidget(self.units_combo)
-        tb2.addWidget(QLabel(" Measure "))
-        self.measure_mode = QComboBox()
-        for k, v in K.MODE_LABELS.items():
-            self.measure_mode.addItem(v, k)
-        self.measure_mode.setToolTip("Distance definition used by the measurement tool")
-        tb2.addWidget(self.measure_mode)
-
-    def _build_statusbar(self):
-        sb = self.statusBar()
-        self.pos_label = QLabel("x = —, y = —")
-        self.pos_label.setMinimumWidth(230)
-        self.zoom_label = QLabel("")
-        self.sel_label = QLabel("")
+        self.units_combo.setToolTip("Display units (the model is always stored in metres)")
         self.sim_label = QLabel("")
         self.warn_label = QLabel("")
         self.warn_label.setCursor(Qt.PointingHandCursor)
-        self.warn_label.mousePressEvent = lambda ev: (self.dock_results.show(), self.dock_results.raise_(),
-                                                      self.results.show_tab("warnings"))
-        for w in (self.pos_label, self.zoom_label, self.sel_label):
-            sb.addWidget(w)
+        self.warn_label.setToolTip("Open the diagnostics")
+        self.warn_label.mousePressEvent = lambda ev: self.drawer.open("warnings")
+        sb.addWidget(self.pos_label)
+        sb.addWidget(self.units_combo)
+        sb.addWidget(self.zoom_label)
+        sb.addWidget(self.sel_label)
         sb.addPermanentWidget(self.warn_label)
         sb.addPermanentWidget(self.sim_label)
 
     # ------------------------------------------------------------------ theme
-    def apply_theme(self):
-        app = QApplication.instance()
-        if app is None:
-            return
-        app.setStyle("Fusion")
-        pal = QPalette()
-        if self.dark:
-            c = {QPalette.Window: "#2b2f34", QPalette.WindowText: "#e6e9ec", QPalette.Base: "#22262a",
-                 QPalette.AlternateBase: "#2f343a", QPalette.ToolTipBase: "#353b41", QPalette.ToolTipText: "#e6e9ec",
-                 QPalette.Text: "#e6e9ec", QPalette.Button: "#353b41", QPalette.ButtonText: "#e6e9ec",
-                 QPalette.BrightText: "#ff6b6b", QPalette.Highlight: "#2e86de", QPalette.HighlightedText: "#ffffff",
-                 QPalette.PlaceholderText: "#8a9299"}
-            for role, col in c.items():
-                pal.setColor(role, QColor(col))
-            pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#6c7278"))
-            pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#6c7278"))
-        else:  # explicit light palette (the Fusion default follows the system colour scheme)
-            c = {QPalette.Window: "#f0f1f3", QPalette.WindowText: "#1d2329", QPalette.Base: "#ffffff",
-                 QPalette.AlternateBase: "#f5f6f8", QPalette.ToolTipBase: "#ffffe8", QPalette.ToolTipText: "#1d2329",
-                 QPalette.Text: "#1d2329", QPalette.Button: "#e9ebee", QPalette.ButtonText: "#1d2329",
-                 QPalette.BrightText: "#c0392b", QPalette.Highlight: "#2e86de", QPalette.HighlightedText: "#ffffff",
-                 QPalette.PlaceholderText: "#8a9299", QPalette.Link: "#2471a3"}
-            for role, col in c.items():
-                pal.setColor(role, QColor(col))
-            pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#9aa0a6"))
-            pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#9aa0a6"))
-        app.setPalette(pal)
-        self.lab.update()
-        self.library.refresh_icons()
+    @property
+    def dark(self) -> bool:
+        """True if the *application* theme is dark (independent of the table appearance)."""
+        return theme.tokens().dark
 
-    def set_dark(self, v: bool):
-        self.dark = bool(v)
-        self.settings.setValue("theme", "dark" if v else "light")
+    def canvas_dark(self) -> bool:
+        """True if the canvas background is dark (drives label and symbol outline colours)."""
+        from .canvas import canvas_look
+        return canvas_look(self.scene_model.table, export=self.lab.export_mode, layer_hidden=self.layer_hidden("table")).dark
+
+    def apply_theme(self):
+        if QApplication.instance() is None:
+            return
+        theme.apply_theme(self.theme_mode)
+        for a, name in list(self._icon_actions.items()):
+            try:
+                a.setIcon(icons.icon(name))
+            except RuntimeError:
+                pass
+        for w in (self.sidebar, self.drawer, self.nav):
+            w.restyle()
+        self.library.refresh_icons()
+        self.my_parts.refresh()
+        if hasattr(self.catalog, "restyle"):
+            self.catalog.restyle()
+        self.minimap.restyle()
+        self.lab.update()
+        self.plots.restyle()
+        self.plots.redraw()
+        self.props.refresh()
+        if self.result is not None:
+            self.results.refresh()
+            self._update_status()
+
+    def set_theme(self, mode: str):
+        self.theme_mode = mode
+        self.settings.setValue("theme", mode)
+        for k, a in self.theme_actions.items():
+            a.setChecked(k == mode)
         self.apply_theme()
+        self.a_dark.blockSignals(True)
+        self.a_dark.setChecked(self.dark)
+        self.a_dark.blockSignals(False)
+
+    def set_dark(self, v: bool):  # compatibility
+        self.set_theme("dark" if v else "light")
+
+    def set_table_style(self, key: str):
+        t = self.scene_model.table
+        if t.style == key and t.enabled:
+            return
+
+        def fn():
+            t.style = key
+            t.enabled = True
+        self.mutate("Table appearance", fn)
+        self._sync_table_actions()
+        self.after_canvas_look_changed()
+
+    def set_table_attr(self, key: str, value):
+        t = self.scene_model.table
+        if getattr(t, key) == value:
+            return
+        self.mutate("Table settings", lambda: setattr(t, key, value))
+        self._sync_table_actions()
+        self.after_canvas_look_changed()
+
+    def _sync_table_actions(self):
+        t = self.scene_model.table
+        for k, a in self.table_style_actions.items():
+            a.setChecked(k == t.style)
+        for a, v in ((self.a_table_visible, t.enabled), (self.a_axes, t.show_axes), (self.a_grid, t.show_grid)):
+            a.blockSignals(True)
+            a.setChecked(v)
+            a.blockSignals(False)
+
+    def after_canvas_look_changed(self):
+        """Purely graphical: no simulation is re-run."""
         for it in self.items.values():
             it.update()
         self.refresh_labels()
+        self.update_beam_graphics()
+        self.lab.update()
+        self.view.viewport().update()
+        self.minimap_update()
+
+    def set_representation(self, key: str):
+        self.scene_model.view.representation = key
+        for k, a in self.rep_actions.items():
+            a.setChecked(k == key)
+        for it in self.items.values():
+            it.prepareGeometryChange()
+            it.update()
+        self.lab.update()
+
+    def set_scaled(self, v: bool):  # compatibility
+        self.set_representation("scaled" if v else "schematic")
+
+    # ------------------------------------------------------------------ panels / modes
+    def set_minimap(self, v: bool):
+        self.settings.setValue("minimap", bool(v))
+        if hasattr(self, "nav"):
+            self.nav.btns["minimap"].setChecked(bool(v))
+        self.update_minimap_visibility()
+
+    def toggle_minimap(self):
+        self.a_minimap.setChecked(not self.a_minimap.isChecked())
+
+    def update_minimap_visibility(self):
+        """Show the mini-map only if enabled and the setup is not already entirely visible."""
+        if not hasattr(self, "minimap"):
+            return
+        want = self.a_minimap.isChecked() and self._canvas_only_state is None
+        if want:
+            vr = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+            want = not vr.contains(self.minimap.content_rect())
+        self.minimap.setVisible(want)
+        if want:
+            self.minimap.viewport().update()
+
+    def toggle_canvas_only(self, on: bool | None = None):
+        if on is None:
+            on = self._canvas_only_state is None
+        if on and self._canvas_only_state is None:
+            st = {w: w.isVisible() for w in (self.dock_library, self.dock_props, self.dock_layers, self.main_toolbar,
+                                             self.tool_strip, self.drawer)}
+            self._canvas_only_state = st
+            for w in st:
+                w.hide()
+            self.message("Canvas only - press Tab on the canvas (or View → Canvas only) to restore the panels", 6000)
+        elif not on and self._canvas_only_state is not None:
+            st = self._canvas_only_state
+            self._canvas_only_state = None
+            for w, v in st.items():
+                w.setVisible(v)
+        self.a_canvas_only.blockSignals(True)
+        self.a_canvas_only.setChecked(self._canvas_only_state is not None)
+        self.a_canvas_only.blockSignals(False)
+        QTimer.singleShot(0, self.place_overlays)
+
+    def focus_library_search(self):
+        self.dock_library.show()
+        self.dock_library.raise_()
+        self.sidebar.show_page("components")
+        self.library.search.setFocus()
+        self.library.search.selectAll()
+
+    def place_overlays(self):
+        if not hasattr(self, "nav"):
+            return
+        vp = self.view.viewport()
+        W, H = vp.width(), vp.height()
+        self.nav.adjustSize()
+        self.nav.move(W - self.nav.width() - 10, H - self.nav.height() - 10)
+        self.minimap.move(W - self.minimap.width() - 10, H - self.nav.height() - self.minimap.height() - 16)
+        self.empty_state.adjustSize()
+        self.empty_state.move(max(10, (W - self.empty_state.width()) // 2), max(10, int(H * 0.38) - self.empty_state.height() // 2))
+        y = 10
+        for b in (self.badge, self.outdated):
+            if b.isVisible():
+                b.move(10, y)
+                y += b.height() + 6
+        self.update_minimap_visibility()
+
+    def update_overlays(self):
+        if not hasattr(self, "empty_state"):
+            return
+        self.empty_state.setVisible(not self.scene_model.components and self._canvas_only_state is None)
+        sim = self.scene_model.sim
+        self.badge.set_scale(sim.gaussian_scale, sim.gaussian)
+        self.outdated.setVisible(self.sim_outdated)
+        self.place_overlays()
+
+    def _update_status(self):
+        res = self.result
+        if res is None:
+            return
+        t = theme.tokens()
+        n_w = len(res.warnings)
+        self.warn_label.setText(f"{n_w} warning{'s' if n_w != 1 else ''}" if n_w else "No warnings")
+        self.warn_label.setStyleSheet(f"color:{t.warning};" if n_w else f"color:{t.success};")
+        self.drawer.set_title("warnings", f"Diagnostics ({n_w})" if n_w else "Diagnostics")
+        segs = len(res.trace.segments)
+        self.sim_label.setText(f"{segs} ray segments · {self.sim_time_ms:.0f} ms" +
+                               (" · Gaussian" if res.gaussian is not None else ""))
+        mm = next(iter(res.mode_matching.values()), None) if res.mode_matching else None
+        self.drawer.summary.setText(f"Mode overlap {mm['eta'] * 100:.1f} %" if mm else "")
 
     # ------------------------------------------------------------------ helpers
     def layer_hidden(self, lid: str) -> bool:
@@ -593,7 +1002,8 @@ class MainWindow(QMainWindow):
     def label_text(self, c: Component) -> str:
         t = c.name
         f = c.params.get("focal_length")
-        if isinstance(f, (int, float)) and c.ctype.category == "Lenses" and math.isfinite(f):
+        named_f = "f=" in c.name.replace(" ", "")
+        if isinstance(f, (int, float)) and c.ctype.category == "Lenses" and math.isfinite(f) and not named_f:
             t += f"\nf = {self.fmt(f)}"
         R = c.params.get("R")
         if self.scene_model.sim.show_radius_labels and isinstance(R, (int, float)) and math.isfinite(R):
@@ -603,7 +1013,7 @@ class MainWindow(QMainWindow):
     def refresh_labels(self, ids=None):
         sc = self.scene_model
         hidden = self.layer_hidden("text")
-        light_text = self.dark or (sc.table.enabled and sc.table.style in ("optical_table", "dark"))
+        light_text = self.canvas_dark()
         for cid in (ids if ids is not None else list(sc.components)):
             c = sc.components.get(cid)
             if c is None:
@@ -613,13 +1023,22 @@ class MainWindow(QMainWindow):
                 lab = LabelItem("")
                 self.labels[cid] = lab
                 self.lab.addItem(lab)
-            lab.setText(self.label_text(c))
-            lab.setBrush(QColor("#eef1f4") if light_text else QColor("#1d2329"))
-            br = lab.boundingRect()
-            p = to_scene(c.x + c.label_offset[0], c.y + c.label_offset[1])
-            lab.setPos(p.x() - br.width() / 2, p.y())
+            lab.set_label(self.label_text(c), light_text)
+            lab.setPos(to_scene(c.x + c.label_offset[0], c.y + c.label_offset[1]))
             layer = sc.layer(c.layer)
-            lab.setVisible(c.show_label and c.visible and not hidden and (layer is None or layer.visible))
+            lab.wanted = c.show_label and c.visible and not hidden and (layer is None or layer.visible)
+            lab.setVisible(lab.wanted and self._labels_lod_ok())
+
+    def _labels_lod_ok(self) -> bool:
+        """Level of detail: hide name labels when the view is zoomed far out (they would overlap)."""
+        n = len(self.scene_model.components)
+        s = self.view.scale_factor()
+        return s > 0.35 or (n <= 12 and s > 0.12)
+
+    def refresh_label_lod(self):
+        ok = self._labels_lod_ok()
+        for lab in self.labels.values():
+            lab.setVisible(getattr(lab, "wanted", True) and ok)
 
     def refresh_annotations(self):
         sc = self.scene_model
@@ -655,7 +1074,11 @@ class MainWindow(QMainWindow):
                 if val is None and obj.mode in ("ref", "mount", "center"):
                     val = math.dist(pa, pb)
                 txt = (self.fmt(val) if val is not None else "not on beam") + ("" if obj.mode == "ref" else f" ({obj.mode})")
-                it.set_geometry(to_scene(*pa), to_scene(*pb), obj.offset * MM, txt, QColor("#d35400"))
+                kind_style = "opl" if obj.mode == "opl" else ("beam" if obj.mode == "beam" else "measure")
+                col, dashed = DIM_STYLES[kind_style]
+                editable = bool(obj.a and obj.b and obj.mode in ("ref", "mount", "center"))
+                it.set_geometry(to_scene(*pa), to_scene(*pb), obj.offset * MM, txt, col, dashed=dashed,
+                                editable=editable)
                 it.setVisible(obj.show and not hidden)
             else:
                 ca, cb = sc.get(obj.a), sc.get(obj.b)
@@ -669,11 +1092,12 @@ class MainWindow(QMainWindow):
                 except Exception:
                     cur = None
                 ok = cur is not None and abs(cur - obj.target) < 1e-7
-                col = QColor("#2471a3") if ok else QColor("#c0392b")
-                txt = ("🔒 " if obj.locked else "") + self.fmt(obj.target) + f" [{obj.mode}]"
+                col, dashed = DIM_STYLES[("locked" if obj.locked else "constraint") if ok else "violated"]
+                txt = self.fmt(obj.target) + f" [{obj.mode}]"
                 if not ok:
                     txt += f" ≠ {self.fmt(cur)}" if cur is not None else " (unresolved)"
-                it.set_geometry(to_scene(*pa), to_scene(*pb), -0.012 * MM, txt, col, dashed=True)
+                it.set_geometry(to_scene(*pa), to_scene(*pb), -0.012 * MM, txt, col, dashed=dashed,
+                                locked=obj.locked, editable=True)
                 it.setVisible(not hidden)
         # texts
         want_t = {t.id: t for t in sc.texts}
@@ -691,7 +1115,7 @@ class MainWindow(QMainWindow):
             f.setPointSizeF(max(0.5, t.size * 1000 * 0.75))
             it.setFont(f)
             col = QColor(t.color)
-            if self.dark and col.lightness() < 80:
+            if self.canvas_dark() and col.lightness() < 80:
                 col = QColor("#e6e9ec")
             it.setBrush(col)
             it.setPos(to_scene(t.x, t.y))
@@ -714,19 +1138,87 @@ class MainWindow(QMainWindow):
         self.handle.attach(self.items.get(ids[0]) if len(ids) == 1 else None)
 
     def minimap_update(self):
-        self.minimap.viewport().update()
-
-    def resizeEvent(self, ev):
-        super().resizeEvent(ev)
-        self._place_minimap()
-
-    def _place_minimap(self):
-        vw = self.view.viewport()
-        self.minimap.move(vw.width() - self.minimap.width() - 10, vw.height() - self.minimap.height() - 10)
+        if hasattr(self, "nav"):
+            self.update_minimap_visibility()
 
     def showEvent(self, ev):
         super().showEvent(ev)
-        QTimer.singleShot(0, self._place_minimap)
+        QTimer.singleShot(0, self.place_overlays)
+
+    def _on_zoom_changed(self, s: float):
+        # 100 % = true size on a 96-dpi screen (1 mm = 3.78 px)
+        if hasattr(self, "nav"):
+            self.nav.set_zoom(s * 100 / 3.78)
+        self.update_minimap_visibility()
+        self.refresh_label_lod()
+
+    def set_zoom_percent(self, p: float):
+        self.push_view()
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        self.view.setTransform(QTransform.fromScale(p / 100 * 3.78, p / 100 * 3.78))
+        self.view.centerOn(c)
+        self.view.zoomChanged.emit(self.view.scale_factor())
+
+    def default_dock_widths(self):
+        """Side panels sized to the window: generous on large screens, compact on laptops."""
+        W = self.width()
+        left = int(min(360, max(250, 0.2 * W)))
+        right = int(min(380, max(260, 0.2 * W)))
+        self.resizeDocks([self.dock_library, self.dock_props], [left, right], Qt.Horizontal)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if not self._layout_restored and ev.oldSize().width() > 0 and \
+                abs(ev.size().width() - ev.oldSize().width()) > 100:
+            self.default_dock_widths()
+
+    _layout_restored = False
+
+    def _restore_layout(self):
+        if int(self.settings.value("layout_version", 0) or 0) == LAYOUT_VERSION:
+            st = self.settings.value("window_state")
+            if st is not None and self.restoreState(st, LAYOUT_VERSION):
+                self._layout_restored = True
+        if not self._layout_restored:
+            self.default_dock_widths()
+        if self.settings.value("drawer_open", False) in (True, "true"):
+            QTimer.singleShot(0, lambda: self.drawer.open(self.settings.value("drawer_page", "plots") or "plots"))
+
+    def save_layout(self):
+        self.settings.setValue("layout_version", LAYOUT_VERSION)
+        st = self._canvas_only_state
+        if st is not None:
+            self.toggle_canvas_only(False)
+        self.settings.setValue("window_state", self.saveState(LAYOUT_VERSION))
+        self.settings.setValue("drawer_open", self.drawer.expanded)
+        self.settings.setValue("drawer_page", self.drawer.current() or "plots")
+
+    # ------------------------------------------------------------------ inserting from the library
+    def insert_entry(self, kind: str, key: str, world_pt=None):
+        p = world_pt if world_pt is not None else self.view_center_world()
+        if kind == "type":
+            return self.add_component_at(key, p)
+        if kind == "part":
+            return self.add_catalog_part(key, p)
+        if kind == "template":
+            return self.insert_template(int(key), p)
+        return None
+
+    def toggle_favorite(self, kind: str, key: str):
+        lst, skey = (self.favorites, "favorites") if kind == "type" else (self.favorite_parts, "favorite_parts")
+        if key in lst:
+            lst.remove(key)
+        else:
+            lst.append(key)
+        self.settings.setValue(skey, lst)
+        self.library.refresh()
+        self.my_parts.refresh()
+        if hasattr(self.catalog, "refresh_favorites"):
+            self.catalog.refresh_favorites()
+
+    def _count_use(self, tid: str):
+        self.type_counts[tid] = self.type_counts.get(tid, 0) + 1
+        self.settings.setValue("type_counts", json.dumps(self.type_counts))
 
     # ------------------------------------------------------------------ model changes / simulation
     def on_model_changed(self, ids=None, light: bool = False):
@@ -745,6 +1237,7 @@ class MainWindow(QMainWindow):
             self.sim_outdated = True
         self.view.viewport().update()
         self.update_title()
+        self.update_overlays()
 
     def run_simulation(self):
         self.sim_timer.stop()
@@ -762,16 +1255,14 @@ class MainWindow(QMainWindow):
         self.sim_outdated = False
         self.update_beam_graphics()
         self.refresh_annotations()
-        n_w = len(res.warnings)
-        self.warn_label.setText(f"⚠ {n_w} warning{'s' if n_w != 1 else ''}" if n_w else "✓ no warnings")
-        self.warn_label.setStyleSheet("color:#d35400;" if n_w else "color:#27ae60;")
-        segs = len(res.trace.segments)
-        self.sim_label.setText(f"{segs} segments · {self.sim_time_ms:.0f} ms" +
-                               (" · Gaussian" if res.gaussian is not None else ""))
+        self._update_status()
         self.results.refresh()
-        if self.dock_plots.isVisible():
+        if self.drawer.is_open("plots"):
             self.plots.refresh()
+        else:
+            self.plots.mark_dirty()
         self.props.refresh_readouts()
+        self.update_overlays()
         self.view.viewport().update()
 
     def update_beam_graphics(self):
@@ -801,11 +1292,12 @@ class MainWindow(QMainWindow):
         setattr(self.scene_model.sim, key, value)
         if key in ("rays", "multi_ray", "gaussian"):
             self.run_simulation()
-        else:
+        else:   # purely graphical setting: no recalculation
             self.update_beam_graphics()
             self.view.viewport().update()
-        if key == "gaussian":
+        if key == "gaussian" and self.drawer.is_open("plots"):
             self.plots.refresh()
+        self.update_overlays()
 
     def set_auto(self, v: bool):
         self.scene_model.sim.auto = bool(v)
@@ -825,12 +1317,6 @@ class MainWindow(QMainWindow):
         self.refresh_annotations()
         self.results.refresh()
         self.plots.refresh()
-
-    def set_scaled(self, v: bool):
-        self.scene_model.view.representation = "scaled" if v else "schematic"
-        for it in self.items.values():
-            it.prepareGeometryChange()
-            it.update()
 
     # ------------------------------------------------------------------ snapping & dragging
     def snap_item_position(self, item: ComponentItem, value: QPointF) -> QPointF:
@@ -900,6 +1386,97 @@ class MainWindow(QMainWindow):
         if self.result is None:
             return []
         return [s for s in self.result.trace.segments if s.chief and s.start_comp != exclude and s.length < 50]
+
+    # ------------------------------------------------------------------ insert preview (drag from the library)
+    plot_marker = None          # ((x, y), label) highlighted on the canvas from a plot hover
+    preview_info = ""
+
+    def begin_insert_preview(self):
+        self.preview_info = ""
+
+    def insert_preview(self, c: Component, wpt):
+        """Where a dragged part would land: (component, point, snap kind, beam segment, angle)."""
+        ct = c.ctype
+        (x, y), how = self.snap_point(wpt[0], wpt[1], c) if self.scene_model.snap.enabled else (wpt, "")
+        seg, angle = None, c.angle
+        self.preview_info = ""
+        if how == "beam":
+            seg = min(self._chief_segments(), key=lambda s: _dist_to_seg(s, x, y), default=None)
+            faces = ct.category in TRANSMISSIVE_CATEGORIES or c.type_id in (
+                "hwp", "qwp", "polarizer", "faraday", "isolator", "cube_bs", "pbs")
+            if seg is not None:
+                if faces:
+                    angle = math.degrees(math.atan2(seg.d[1], seg.d[0]))
+                prev = self.scene_model.get(seg.start_comp) if seg.start_comp else None
+                if prev is not None:
+                    d = math.hypot(x - seg.p0[0], y - seg.p0[1])
+                    self.preview_info = f"{self.fmt(d)} from {prev.name} along the beam"
+        return (c, (x, y), how, seg, angle)
+
+    def component_tooltip(self, c: Component) -> str:
+        cap = {"full": "Ray + Gaussian model", "geometric": "Ray model only", "visual": "Drawing only (no optical model)"}
+        lines = [f"<b>{html.escape(c.name)}</b> — {html.escape(c.ctype.name)}"]
+        if c.catalog:
+            lines.append(f"Thorlabs {html.escape(str(c.catalog.get('part_no', c.name)))}")
+        f = c.params.get("focal_length")
+        if isinstance(f, (int, float)) and math.isfinite(f):
+            lines.append(f"f = {self.fmt(f)}")
+        R = c.params.get("R")
+        if isinstance(R, (int, float)) and math.isfinite(R):
+            lines.append(f"R = {self.fmt(R)}")
+        lines.append(f"x = {self.fmt(c.x)}, y = {self.fmt(c.y)}, θ = {c.angle:.2f}°")
+        lines.append(cap.get(c.ctype.capability, ""))
+        if c.locked:
+            lines.append("Locked")
+        if not c.simulate:
+            lines.append("Excluded from the simulation")
+        return "<br>".join(x for x in lines if x)
+
+    def edit_dimension(self, key: str, screen_pos=None):
+        """Double-click on a dimension value: type the new distance; the second component moves."""
+        sc = self.scene_model
+        kind, oid = key.split(":", 1)
+        if kind == "k":
+            k = next((x for x in sc.constraints if x.id == oid), None)
+            if k is None:
+                return
+            u = sc.view.units
+            v, ok = QInputDialog.getDouble(self, "Constraint distance", f"Target distance [{LENGTH_LABELS[u]}]:",
+                                           k.target / LENGTH_UNITS[u], -1e9, 1e9, sc.view.decimals)
+            if not ok:
+                return
+
+            def fn():
+                k.target = v * LENGTH_UNITS[u]
+                K.solve(sc, set())
+            self.mutate("Edit constraint", fn)
+            return
+        d = next((x for x in sc.dimensions if x.id == oid), None)
+        if d is None or not (d.a and d.b) or d.mode not in ("ref", "mount", "center"):
+            return
+        ca, cb = sc.get(d.a), sc.get(d.b)
+        if ca is None or cb is None:
+            return
+        mover, fixed = (cb, ca) if not cb.locked else (ca, cb)
+        if mover.locked:
+            self.message("Both components are locked - unlock one to edit the distance", 5000)
+            return
+        pa = self._anchor(fixed.id, None, d.mode)
+        pb = self._anchor(mover.id, None, d.mode)
+        cur = math.dist(pa, pb)
+        u = sc.view.units
+        v, ok = QInputDialog.getDouble(self, "Distance", f"Distance [{LENGTH_LABELS[u]}] - {mover.name} moves, "
+                                       f"{fixed.name} stays:", cur / LENGTH_UNITS[u], 0.0, 1e9, sc.view.decimals)
+        if not ok or cur <= 0:
+            return
+        new = v * LENGTH_UNITS[u]
+        ux, uy = (pb[0] - pa[0]) / cur, (pb[1] - pa[1]) / cur
+
+        def fn():
+            mover.x += ux * (new - cur)
+            mover.y += uy * (new - cur)
+        self.mutate(f"Move {mover.name}", fn)
+        self.message(f"{mover.name} moved by {self.fmt(new - cur)} ({fixed.name} unchanged)", 6000)
 
     def begin_drag(self):
         self._drag_before = self.snapshot()
@@ -979,7 +1556,7 @@ class MainWindow(QMainWindow):
     def on_cursor_moved(self, wx, wy):
         u = self.scene_model.view.units
         k = LENGTH_UNITS[u]
-        self.pos_label.setText(f"x = {wx / k:.3f} {LENGTH_LABELS[u]}, y = {wy / k:.3f} {LENGTH_LABELS[u]}")
+        self.pos_label.setText(f"x {wx / k:,.3f}   y {wy / k:,.3f} {LENGTH_LABELS[u]}")
 
     # ------------------------------------------------------------------ keyboard
     def handle_key(self, ev) -> bool:
@@ -1049,9 +1626,14 @@ class MainWindow(QMainWindow):
             self.rotate_selection(v, absolute=True)
 
     # ------------------------------------------------------------------ editing commands
-    def show_catalog(self):
-        self.dock_catalog.show()
-        self.dock_catalog.raise_()
+    def show_catalog(self, part_no: str | None = None):
+        if self._canvas_only_state is not None:
+            self.toggle_canvas_only(False)
+        self.dock_library.show()
+        self.dock_library.raise_()
+        self.sidebar.show_page("thorlabs")
+        if part_no:
+            self.catalog.search.setText(part_no)
         self.catalog.search.setFocus()
         self.catalog.search.selectAll()
 
@@ -1065,7 +1647,15 @@ class MainWindow(QMainWindow):
         tid, prm = part.component()
         if world_pt is None:
             world_pt = to_world(self.view.mapToScene(self.view.viewport().rect().center()))
-        return self.add_component_at(tid, world_pt, name=part.part_no, catalog=part.catalog_record(), **prm)
+        c = self.add_component_at(tid, world_pt, name=part.part_no, catalog=part.catalog_record(), **prm)
+        if part.part_no in self.recent_parts:
+            self.recent_parts.remove(part.part_no)
+        self.recent_parts.insert(0, part.part_no)
+        self.recent_parts = self.recent_parts[:12]
+        self.settings.setValue("recent_parts", self.recent_parts)
+        if self.sidebar.current() == "mine":
+            self.my_parts.refresh()
+        return c
 
     def add_component_at(self, type_id: str, world_pt, name=None, select=True, catalog=None,
                          **params) -> Component | None:
@@ -1093,10 +1683,18 @@ class MainWindow(QMainWindow):
         self.recent_types.insert(0, type_id)
         self.recent_types = self.recent_types[:10]
         self.settings.setValue("recent_types", self.recent_types)
-        self.library.refresh_recent()
+        self._count_use(type_id)
+        if not self.library.search.text():
+            self.library.refresh_recent()
         if select:
             self._select_ids([c.id])
+        self.after_insert(c, how)
         return c
+
+    def after_insert(self, c: Component, how: str):
+        """Hook for the contextual placement bar (shown when a part lands on a beam)."""
+        if hasattr(self, "placement") and how == "beam":
+            self.placement.show_for(c.id)
 
     def _unique_name(self, base: str) -> str:
         names = {c.name for c in self.scene_model.components.values()}
@@ -1354,16 +1952,22 @@ class MainWindow(QMainWindow):
         a = self.tool_actions.get(name)
         if a is not None and not a.isChecked():
             a.setChecked(True)
+        self.view.angle_points = []
         cursors = {"select": Qt.ArrowCursor, "pan": Qt.OpenHandCursor, "measure": Qt.CrossCursor,
+                   "angle": Qt.CrossCursor, "refpoint": Qt.CrossCursor,
                    "constraint": Qt.CrossCursor, "text": Qt.IBeamCursor, "export_region": Qt.CrossCursor}
         self.view.viewport().setCursor(cursors.get(name, Qt.ArrowCursor))
         self.view.setDragMode(LabView.RubberBandDrag if name == "select" else LabView.NoDrag)
-        hints = {"measure": "Measure: click the first component or point (Esc cancels)",
+        hints = {"measure": f"Measure ({K.MODE_LABELS.get(self.measure_mode_key, '')}): click the first component "
+                            "or point - Esc cancels",
+                 "angle": "Measure angle: click the first point, the vertex, then the second point - Esc cancels",
                  "constraint": "Constraint: click the first component",
                  "text": "Click where the text should be placed",
+                 "refpoint": "Click to place a reference marker (snaps like components)",
                  "export_region": "Drag a rectangle around the region to export"}
         if name in hints:
             self.message(hints[name], 8000)
+        self.view.viewport().update()
 
     def _comp_at(self, item):
         while item is not None and not isinstance(item, ComponentItem):
@@ -1380,6 +1984,29 @@ class MainWindow(QMainWindow):
                     TextAnnotation(new_id("t"), wpt[0], wpt[1], text)))
             self.set_tool("select")
             return
+        if tool == "refpoint":
+            p, _how = self.snap_point(*wpt)
+            n = 1 + sum(1 for t in self.scene_model.texts if t.text.startswith("⊕ Ref"))
+            self.mutate("Add reference point", lambda: self.scene_model.texts.append(
+                TextAnnotation(new_id("t"), p[0], p[1], f"⊕ Ref {n}")))
+            self.message(f"Reference point {n} at x = {self.fmt(p[0])}, y = {self.fmt(p[1])}", 8000)
+            return
+        if tool == "angle":
+            p = ci.comp.pos if ci is not None else self.snap_point(*wpt)[0]
+            pts = self.view.angle_points
+            if len(pts) >= 3:
+                pts.clear()
+            pts.append(p)
+            if len(pts) == 3:
+                a, v, b = pts
+                ang = math.degrees(abs(math.atan2((a[0] - v[0]) * (b[1] - v[1]) - (a[1] - v[1]) * (b[0] - v[0]),
+                                                  (a[0] - v[0]) * (b[0] - v[0]) + (a[1] - v[1]) * (b[1] - v[1]))))
+                self.view.angle_value = ang
+                self.message(f"Angle at the vertex: {ang:.3f}°  (click again to start a new measurement)", 15000)
+            else:
+                self.message(("Click the vertex" if len(pts) == 1 else "Click the second point"), 8000)
+            self.view.viewport().update()
+            return
         if tool == "measure":
             anchor = ("c", ci.cid) if ci is not None else ("p", self.snap_point(*wpt)[0])
             self._tool_anchor.append(anchor)
@@ -1387,7 +2014,7 @@ class MainWindow(QMainWindow):
                 self.message("Measure: click the second component or point", 8000)
                 return
             (ka, va), (kb, vb) = self._tool_anchor
-            mode = self.measure_mode.currentData()
+            mode = self.measure_mode_key
             if (ka == "p" or kb == "p") and mode not in ("ref",):
                 mode = "ref"
             d = Dimension(new_id("d"), a=va if ka == "c" else None, b=vb if kb == "c" else None,
@@ -1477,35 +2104,110 @@ class MainWindow(QMainWindow):
         m.exec(global_pos)
 
     # ------------------------------------------------------------------ view
-    def fit_all(self):
-        b = self.scene_model.bounds()
+    def table_rect(self) -> QRectF:
         t = self.scene_model.table
+        return QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
+
+    def setup_rect(self) -> QRectF | None:
+        """Components plus the beams between them (rays escaping to infinity are ignored)."""
+        b = self.scene_model.bounds()
         if b is None:
-            r = QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
-        else:
-            r = QRectF(QPointF(b[0] * MM, -b[3] * MM), QPointF(b[2] * MM, -b[1] * MM))
-            if self.result is not None:  # beams between components (not rays escaping to infinity)
-                for s in self.result.trace.segments:
-                    if s.chief and s.end_comp is not None:
-                        r = r.united(QRectF(to_scene(*s.p0), to_scene(*s.p1)).normalized())
-        r = r.adjusted(-0.06 * r.width() - 20, -0.06 * r.height() - 20, 0.06 * r.width() + 20, 0.06 * r.height() + 20)
-        self.view.fitInView(r, Qt.KeepAspectRatio)
-        self.view.zoomChanged.emit(self.view.scale_factor())
-        if t.enabled:
-            tr = QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
-            self.minimap.refit(tr.united(r))
-        else:
-            self.minimap.refit(r)
+            return None
+        r = QRectF(QPointF(b[0] * MM, -b[3] * MM), QPointF(b[2] * MM, -b[1] * MM))
+        if self.result is not None:
+            for s in self.result.trace.segments:
+                if s.chief and s.end_comp is not None:
+                    r = r.united(QRectF(to_scene(*s.p0), to_scene(*s.p1)).normalized())
+        for t in self.scene_model.texts:
+            r = r.united(QRectF(to_scene(t.x, t.y), QSize(1, 1).toSizeF()))
+        return r
+
+    def push_view(self):
+        s = self.view.scale_factor()
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        if self._view_history and abs(self._view_history[-1][0] - s) < 1e-9 and \
+                (self._view_history[-1][1] - c).manhattanLength() < 1e-6:
+            return
+        self._view_history.append((s, c))
+        self._view_history = self._view_history[-30:]
+
+    def previous_view(self):
+        if not self._view_history:
+            self.message("No previous view", 2000)
+            return
+        s, c = self._view_history.pop()
+        self._go_to(s, c, record=False)
+
+    def _go_to(self, scale: float, center: QPointF, record=True, animate=True):
+        if record:
+            self.push_view()
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim = None
+        s0 = self.view.scale_factor()
+        c0 = self.view.mapToScene(self.view.viewport().rect().center())
+        if not (animate and self.animations and self.isVisible()):
+            self.view.setTransform(QTransform.fromScale(scale, scale))
+            self.view.centerOn(center)
+            self.view.zoomChanged.emit(scale)
+            return
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(220)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        ls0, ls1 = math.log(max(s0, 1e-9)), math.log(max(scale, 1e-9))
+
+        def step(v):
+            v = float(v)
+            s = math.exp(ls0 + (ls1 - ls0) * v)
+            self.view.setTransform(QTransform.fromScale(s, s))
+            self.view.centerOn(c0 + (center - c0) * v)
+            self.view.zoomChanged.emit(s)
+        anim.valueChanged.connect(step)
+        anim.finished.connect(lambda: step(1.0))
+        self._anim = anim
+        anim.start()
+
+    def _fit_rect(self, r: QRectF, margin: float = 0.06, animate=True):
+        r = r.adjusted(-margin * r.width() - 15, -margin * r.height() - 15, margin * r.width() + 15,
+                       margin * r.height() + 15)
+        vp = self.view.viewport().rect()
+        if r.width() <= 0 or r.height() <= 0 or vp.width() < 10 or vp.height() < 10:
+            return
+        # keep clear of the overlay controls (badges at the top, navigation at the bottom)
+        uw, uh = max(vp.width() - 48, 10), max(vp.height() - 110, 10)
+        s = min(uw / r.width(), uh / r.height())
+        s = max(min(s, 2000.0), 0.0005)
+        self._go_to(s, r.center(), animate=animate)
+        self.minimap.refit(self.table_rect().united(r) if self.scene_model.table.enabled else r)
+
+    def fit_setup(self, animate=True):
+        """Fit the components and beams (not the empty table); an empty project fits the table."""
+        r = self.setup_rect()
+        if r is None:
+            return self.fit_table(animate=animate)
+        self._fit_rect(r, animate=animate)
+
+    def fit_all(self, animate=False):  # compatibility name used by file and example loading
+        self.fit_setup(animate=animate)
+
+    def fit_table(self, animate=True):
+        r = self.table_rect()
+        sr = self.setup_rect()
+        if not self.scene_model.table.enabled and sr is not None:
+            r = sr
+        self._fit_rect(r, margin=0.03, animate=animate)
 
     def zoom_selection(self):
-        its = [self.items[i] for i in self.selected_ids()]
+        its = [self.items[i] for i in self.selected_ids() if i in self.items]
         if not its:
+            self.message("Nothing selected", 2000)
             return
         r = QRectF()
         for it in its:
             r = r.united(it.sceneBoundingRect())
-        self.view.fitInView(r.adjusted(-30, -30, 30, 30), Qt.KeepAspectRatio)
-        self.view.zoomChanged.emit(self.view.scale_factor())
+        self._fit_rect(r, margin=0.25)
 
     # ------------------------------------------------------------------ files
     def confirm_discard(self) -> bool:
@@ -1536,22 +2238,26 @@ class MainWindow(QMainWindow):
         self.library.refresh()
         self.run_simulation()
         self.props.refresh()
+        self._view_history.clear()
         self.fit_all()
         self.update_title()
+        self.update_overlays()
 
     def _sync_toggles(self):
         s = self.scene_model.sim
         for a, v in ((self.a_auto, s.auto), (self.a_rays, s.rays), (self.a_multi, s.multi_ray), (self.a_gauss, s.gaussian),
                      (self.a_sag, s.gaussian_sagittal), (self.a_int, s.intensity), (self.a_waist, s.show_waists),
                      (self.a_arrows, s.show_arrows), (self.a_cavmode, s.show_cavity_modes),
-                     (self.a_snap, self.scene_model.snap.enabled),
-                     (self.a_scaled, self.scene_model.view.representation == "scaled")):
+                     (self.a_snap, self.scene_model.snap.enabled)):
             a.blockSignals(True)
             a.setChecked(v)
             a.blockSignals(False)
         self.scale_spin.blockSignals(True)
         self.scale_spin.setValue(s.gaussian_scale)
         self.scale_spin.blockSignals(False)
+        for k, a in self.rep_actions.items():
+            a.setChecked(k == self.scene_model.view.representation)
+        self._sync_table_actions()
         u = self.scene_model.view.units if self.scene_model.view.units in LENGTH_UNITS else "mm"
         self.units_combo.blockSignals(True)
         self.units_combo.setCurrentIndex(list(LENGTH_UNITS).index(u))
@@ -1685,12 +2391,18 @@ class MainWindow(QMainWindow):
             pass
         for t in (self.sim_timer, self.sel_timer, self.autosave_timer):
             t.stop()
+        try:
+            self.save_layout()
+        except RuntimeError:
+            pass
         super().closeEvent(ev)
 
     def dispose(self):
         """Release graphics items in a defined order (avoids crashes at interpreter exit)."""
         for t in (self.sim_timer, self.sel_timer, self.autosave_timer):
             t.stop()
+        if self._anim is not None:
+            self._anim.stop()
         self.minimap.setScene(None)
         self.view.setScene(None)
         for it in list(self.lab.items()):

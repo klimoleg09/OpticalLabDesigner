@@ -314,10 +314,49 @@ def item_rect(c: Component) -> QRectF:
     return QRectF(x0 * MM, -y1 * MM, (x1 - x0) * MM, (y1 - y0) * MM)
 
 
-def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = True) -> None:
+MOUNTED_CATEGORIES = ("Lenses", "Mirrors", "Beam splitters & polarisation")
+
+
+def paint_mount_underlay(qp: QPainter, c: Component, st: Style) -> None:
+    """Laboratory representation: a simple kinematic-mount / post footprint under the optic.
+
+    Purely visual - drawn around the component's mechanical mount point; it has
+    no influence on the optical model."""
+    if c.ctype.category not in MOUNTED_CATEGORIES:
+        return
+    r = item_rect(c)
+    mx, my = c.effective_mount_offset()
+    mp = QPointF(mx * MM, -my * MM)
+    h = max(r.height(), 12.7)
+    w = max(10.0, min(18.0, h * 0.55))
+    body = QRectF(-w / 2, -h / 2 - 3.0, w, h + 6.0)
+    col = QColor("#3b4148") if not st.dark else QColor("#59616a")
+    g = QLinearGradient(body.topLeft(), body.topRight())
+    g.setColorAt(0.0, col.lighter(125))
+    g.setColorAt(0.5, col)
+    g.setColorAt(1.0, col.darker(120))
+    qp.save()
+    qp.setPen(QPen(col.darker(150), 0.3))
+    qp.setBrush(QBrush(g))
+    qp.drawRoundedRect(body.translated(-w * 0.15, 0), 1.2, 1.2)
+    # adjuster knobs
+    qp.setBrush(QColor("#9aa2aa"))
+    for y in (body.top() + 2.2, body.bottom() - 2.2):
+        qp.drawEllipse(QPointF(body.left() - w * 0.15 - 1.2, y), 1.6, 1.6)
+    # post footprint (Ø12.7 mm) at the mount point
+    qp.setBrush(QColor(170, 176, 182, 200))
+    qp.setPen(QPen(QColor("#6b737b"), 0.3))
+    qp.drawEllipse(mp, 6.35, 6.35)
+    qp.restore()
+
+
+def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = True, laboratory: bool = False) -> None:
     sym = c.ctype.symbol
     r = item_rect(c)
     qp.setRenderHint(QPainter.Antialiasing, True)
+    if laboratory:
+        schematic = False
+        paint_mount_underlay(qp, c, st)
     if sym == "lens_real":
         paint_real_lens(qp, c, st, schematic)
     elif sym.startswith("lens_") and sym != "lens_cyl":
