@@ -87,5 +87,6 @@
 9. **Validation**: graphics-only regression tests, GUI tests, screenshots,
    docs, executable build and self-test.
 
-The physics engine and model are not changed. See `UI_REDESIGN_REPORT.md`
+The physics engine is not changed. The model gains only display-only table
+settings. See `UI_REDESIGN_REPORT.md`
 for what was implemented and verified.

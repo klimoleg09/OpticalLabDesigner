@@ -1,8 +1,11 @@
 # UI/UX redesign report (2026-12-13)
 
 Branch `ui-redesign`, based on `main` @ 151fdbe. The physics engine
-(`optlab.physics`, `optlab.sim`) and the project model were not changed. The
-catalogue search tokenizer changed; the catalogue data did not. The audit and
+(`optlab.physics`, `optlab.sim`) was not changed. The project model gained
+only display settings on `TableSettings`: default colour, hole contrast, and
+whether the table edge, origin and ruler are shown. These are saved in the
+project file, and the simulation does not read them. The catalogue search
+tokenizer changed; the catalogue data did not. The audit and
 plan are in `UI_UX_AUDIT.md`, and the conventions in `DESIGN_SYSTEM.md`.
 
 ## Commits
