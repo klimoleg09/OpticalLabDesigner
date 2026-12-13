@@ -37,6 +37,18 @@ py -3.12 -m venv .venv
 
 ## Features (summary)
 
+* **Interface**:
+  * a light or dark theme, both built from one set of design tokens
+    (`docs/DESIGN_SYSTEM.md`);
+  * a compact toolbar and a tool strip;
+  * a Library sidebar with Components, Thorlabs and My parts pages;
+  * a contextual Inspector with collapsible sections;
+  * a collapsible analysis drawer: Beam plots, Mode matching, Diagnostics,
+    Detectors & fibres, Constraints;
+  * canvas-only mode (Tab);
+  * the layout is remembered between sessions.
+
+  Screenshots are in `docs/screenshots/ui_redesign/`.
 * **Workspace**: infinite canvas, zoom at the cursor (wheel / pinch), pan
   (middle mouse, Space+drag, Shift+wheel, trackpad), mini-map, scale bar.
   Optical table background (realistic table, breadboard, grid, white, dark)
@@ -54,13 +66,15 @@ py -3.12 -m venv .venv
   or along its outgoing beam. Distance constraints with six distinct
   distance definitions (reference point, mount point, centre, surface, along
   the beam, optical path length) and conflict reporting.
-* **Vendor parts catalogue** (dock next to the library, Tools → Find vendor
-  part, Ctrl+Shift+F): 538 Thorlabs parts plus their coated variants
+* **Vendor parts catalogue** (Thorlabs page of the Library sidebar, Tools →
+  Find vendor part, Ctrl+Shift+F; filters for type, Ø, glass, coating, sign,
+  |f| range and wavelength, with a lens-profile preview): 538 Thorlabs parts plus their coated variants
   (-A/-AB/-B/-C/-D). Covers N-BK7 and UV fused silica plano-convex,
   plano-concave, bi-convex, bi-concave and meniscus lenses, achromatic
   doublets (-A/-B/-C), concave mirrors (E02/E03/P01) and flat
   broadband-dielectric / protected-silver mirrors. Search by part number or
-  text (e.g. `LA1509`, `AC254-100-B`, `plano convex 100`). Each part shows
+  text with units and abbreviations (e.g. `LA1509`, `AC254-100-B`,
+  `100 mm achromat`, `780 nm mirror`, `uvfs pcx 50`). Each part shows
   its datasheet values and a link to its product page, and inserts by double
   click, the Insert button or drag and drop. Lenses are simulated from their
   real radii, centre thicknesses and glasses (cemented doublets included),
@@ -105,8 +119,14 @@ Fabry–Pérot, folded beam path, full optical table.
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The GUI tests run offscreen. The package regression tests need the reference
-package folder; they are skipped, not failed, when it is missing.
+The GUI tests run offscreen: set `$env:QT_QPA_PLATFORM='offscreen'` first.
+The package regression tests need the reference package folder; they are
+skipped, not failed, when it is missing.
+
+`tests/test_graphics_regression.py` checks that no graphical setting
+changes a simulation result. Screenshots are regenerated with
+`.venv\Scripts\python.exe tools\ui_screenshots.py [--theme dark]`. Run it
+without the offscreen platform, so that real fonts are used.
 
 ## Build the Windows executable
 
@@ -126,7 +146,9 @@ opens every example, simulates, optimises, exports PNG/SVG/PDF and writes
 [ARCHITECTURE.md](ARCHITECTURE.md) · [PHYSICS.md](PHYSICS.md) ·
 [VALIDATION_REPORT.md](VALIDATION_REPORT.md) ·
 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) ·
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) ·
-[REFERENCES.md](REFERENCES.md) · [CLAUDE.md](CLAUDE.md) ·
+[REFERENCES.md](REFERENCES.md) ·
 [docs/PACKAGE_ANALYSIS.md](docs/PACKAGE_ANALYSIS.md) ·
-[docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) · [docs/EXTENDING.md](docs/EXTENDING.md)
+[docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) · [docs/EXTENDING.md](docs/EXTENDING.md) ·
+[docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) ·
+[docs/UI_UX_AUDIT.md](docs/UI_UX_AUDIT.md) ·
+[docs/UI_REDESIGN_REPORT.md](docs/UI_REDESIGN_REPORT.md)

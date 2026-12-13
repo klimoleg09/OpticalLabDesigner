@@ -1,4 +1,12 @@
-# Development status (2026-12-13, v0.1.0 + parts catalogue)
+# Development status (2026-12-13, v0.1.0 + parts catalogue + UI redesign)
+
+**UI redesign (branch `ui-redesign`, not yet merged):**
+* new layout, design system, gallery, catalogue browser, inspector,
+  analysis drawer, mode-matching cards, placement bar and export preview;
+* 152 tests pass, including 26 tests checking that graphical settings never
+  change physics results;
+* details and the honest status split are in `docs/UI_REDESIGN_REPORT.md`;
+  conventions are in `docs/DESIGN_SYSTEM.md`.
 
 **Validated (tests executed, see VALIDATION_REPORT.md):** ABCD/Gaussian propagation, ray tracing (reflection,
 refraction, TIR, splitting, polarisation power, grating directions, apertures), two-mirror/ring/bow-tie resonators,

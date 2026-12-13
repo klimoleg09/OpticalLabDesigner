@@ -3,10 +3,14 @@
 Executed on 2026-12-13 (Windows 10, Python 3.12.10, PySide6 6.12.1, NumPy 2.5.5, SciPy 1.18.1):
 
 ```
-.venv\Scripts\python.exe -m pytest -q      ->  101 passed in 19.06 s (0 skipped, 0 failed)
+.venv\Scripts\python.exe -m pytest -q      ->  152 passed in 43.9 s (0 skipped, 0 failed; QT_QPA_PLATFORM=offscreen)
 dist\OpticalLabDesigner\OpticalLabDesigner.exe --selftest   ->  SELFTEST PASSED
                                                (includes: parts catalogue 538 parts, insert AC254-100-B)
 ```
+
+These figures are from the UI redesign (branch `ui-redesign`, see
+`docs/UI_REDESIGN_REPORT.md`). Before it, the suite was 101 passed. The 51
+new tests are listed in the last three rows of the table.
 
 Only the tests listed here were executed. Tolerances are defined in
 `tests/conftest.py`: exact 1e-12, numeric 1e-9, geometric 1e-9 m, integrals 1e-6.
@@ -21,6 +25,9 @@ Only the tests listed here were executed. Tolerances are defined in
 | `test_model.py` (15) | all component types build; save/load and inf serialisation; validation and v1→v2 migration; constraints (ref, conflict, along-beam); distance modes differ; relative placement; mode matching bounded in [0,1]; optimiser ≥ brute-force grid optimum − 1e-3; coincident thin elements; discrete inventory search; seeded Monte Carlo; caustic fit recovers parameters |
 | `test_gui.py` (14, offscreen) | add/undo/redo; move/rotate/copy/paste/delete; 5 examples open and export PNG/SVG/PDF; PNG size and transparency; save/load through the window; constraint follows on move; properties panel for every type and all units; project switch with selection; Gaussian toggle and scale; parts catalogue search → insert → properties → undo/redo → export |
 | `test_catalog.py` (15) | Thorlabs catalogue: 538 unique parts, link format, every part maps to a simulated type; all 30 glass formulas reproduce the catalogue n_d to 1e-5; every lens glass has dispersion data; **published EFL and BFL of all 422 lenses/achromats follow from the transcribed radii, thicknesses and glasses** (each within 2 % + radius rounding; median deviation 0.075 %); lookup incl. coated variants and invalid suffixes; search; Gaussian q through LA1509, AC254-100-B (cemented), LE1234, LC1120 equals the product of the datasheet surface matrices (1e-9); real ray through AC254-100-B crosses the axis at the paraxial BFL (2e-4) and at the published 97.1 mm (±1.5 mm); reversed lens swaps BFL/FFL; catalogue record survives save/load; out-of-band coating and glass-range warnings; mirror part reflects with the published R |
+| `test_graphics_regression.py` (26) | **graphical settings never change physics**: hashes of all ray segments, Gaussian q, cavity eigenmodes, mode matching, detectors, fibres and warnings, plus the model and solver settings, are bit-identical before and after theme switch, 5 table looks, 3 representations, zoom, envelope exaggeration, hiding all layers, panel collapse/detach and PNG/SVG export (3 scenes); AC254-100-B readouts still equal the datasheet afterwards |
+| `test_gui_redesign.py` (15, offscreen) | placement bar (distance along beam, selection change, off-beam refusal, lock); export preview equals the exported image; theme restyle keeps the table look; drawer; canvas-only mode; layout persistence; inspector sections; gallery search, insert, favourite; drag and drop of a part (synthesised drop event); catalogue filters, favourite, copy, preview |
+| `test_ui_redesign.py` (10) | catalogue search: spec example queries return the right families, unit tokens (mm, inch, nm, part numbers), search leaves catalogue values unchanged; mode-matching envelope reproduces the reported w_in/w_cav/waist positions |
 
 ## Independent review
 
@@ -35,7 +42,9 @@ model. All four were fixed and covered by `test_review_fixes.py`.
 ## Not validated
 
 These features are implemented but not covered by tests: interactive
-drag/snap behaviour with a real mouse, the PDF/SVG visual appearance, the
+drag/snap behaviour with a real mouse, the visual appearance of the
+redesigned UI (screenshots are inspected by eye; there is no pixel-diff
+test), the PDF/SVG visual appearance, the
 optimiser and tolerance dialogs (their backends are tested), knife-edge
 import via the dialog (the adapter is tested), and crash recovery after a
 real crash. For the parts catalogue, the transcription of the Thorlabs

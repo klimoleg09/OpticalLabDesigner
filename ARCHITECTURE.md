@@ -32,10 +32,19 @@ src/optlab/
     main_window.py         controller: sync model <-> items, undo, snapping, simulation, menus
     canvas.py              LabScene (table background), items, LabView (zoom/pan/tools), Minimap
     symbols.py             original QPainter artwork for every component symbol
+    artwork.py             laboratory / physical representations (mounts, true-scale optics)
     render_sim.py          simulation result -> cached QPainterPath batches (display only)
-    panels.py              library, properties, layers, analysis results
-    plots.py               matplotlib beam plots
-    dialogs.py             export, placement, constraints, settings, optimiser, tolerance, knife-edge
+    theme.py               design tokens, palette, style sheet (docs/DESIGN_SYSTEM.md)
+    icons.py               original stroke SVG icon set, tinted per theme
+    library.py             component gallery (tiles/list, categories, favourites, search)
+    catalog_panel.py       Thorlabs catalogue browser (filters, thumbnails, profile preview)
+    panels.py              inspector (properties), layers, analysis results
+    drawer.py              collapsible analysis drawer below the canvas
+    analysis_cards.py      mode-matching cards with the w(z) envelope comparison
+    overlays.py            canvas overlays: zoom bar, badges, empty state
+    placement.py           exact-placement bar (distance along the beam, lateral, angle)
+    plots.py               matplotlib beam plots (hover readout + canvas marker)
+    dialogs.py             export (with live preview), placement, constraints, settings, optimiser, tolerance, knife-edge
     widgets.py             unit-aware value editors
 tests/                     pytest suite (physics, model, package regression, GUI offscreen)
 tools/                     reference generation, icon, example files, build script
