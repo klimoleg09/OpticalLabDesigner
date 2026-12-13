@@ -376,9 +376,11 @@ class PropertiesPanel(QScrollArea):
     def _build_empty(self):
         lay = self._outer()
         sc = self.win.scene_model
+        def n(k, word):
+            return f"{k} {word}{'' if k == 1 else 's'}"
         lay.addWidget(_header_card(self.win, None, "No selection",
-                                   f"{len(sc.components)} components · {len(sc.constraints)} constraints · "
-                                   f"{len(sc.dimensions)} dimensions"))
+                                   f"{n(len(sc.components), 'component')} · {n(len(sc.constraints), 'constraint')} · "
+                                   f"{n(len(sc.dimensions), 'dimension')}"))
         body, f = _form()
         style = QComboBox()
         for k, v in (("optical_table", "Optical table (stainless)"), ("breadboard", "Breadboard (anodised)"),

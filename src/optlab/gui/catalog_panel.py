@@ -382,6 +382,14 @@ class CatalogPanel(QWidget):
         g.addWidget(self.btn_reset, 4, 2, 1, 2, Qt.AlignRight)
         for w in (self.family, self.diameter, self.material, self.coating, self.sign):
             w.currentIndexChanged.connect(self.refresh)
+            # long coating / glass names elide instead of widening the sidebar
+            w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(6)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            w.view().setMinimumWidth(260)
+        for w in (self.f_min, self.f_max, self.wavelength):
+            w.setMinimumWidth(60)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         for w in (self.f_min, self.f_max, self.wavelength):
             w.valueChanged.connect(self.refresh)
         self.filters.setVisible(False)

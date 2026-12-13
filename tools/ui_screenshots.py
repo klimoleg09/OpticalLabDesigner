@@ -154,6 +154,9 @@ def main() -> int:
     if want("09", "10", "11"):
         win.open_example("telescope")
         win.a_gauss.setChecked(True)
+        # radii of 0.03-1.3 mm are sub-pixel at a whole-setup zoom: draw them x10 (the canvas badge
+        # states "display only"; the computed radii are unchanged - see tests/test_graphics_regression.py)
+        win.scale_spin.setValue(10)
         win.drawer.collapse()
         win.fit_setup(animate=False)
         shot("09", "gaussian_beam")
