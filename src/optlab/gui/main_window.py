@@ -247,6 +247,8 @@ class MainWindow(QMainWindow):
         self.empty_state = EmptyState(self, vp)
         self.badge = ExaggerationBadge(vp)
         self.outdated = OutdatedBadge(vp)
+        from .placement import PlacementBar
+        self.placement = PlacementBar(self, vp)
 
     def _act(self, text, slot=None, shortcut=None, checkable=False, checked=False, tip="", icon=None):
         a = QAction(text, self)
@@ -304,6 +306,9 @@ class MainWindow(QMainWindow):
         self.a_place = A("Place relative to…", self.place_relative_dialog, "Ctrl+P", icon="place",
                          tip="Position the selection at a distance from another component (absolute direction or "
                              "along the beam)")
+        self.a_exact = A("Exact placement on the beam", self.exact_placement, "E", icon="place",
+                         tip="Type the distance from the previous component along the beam, the lateral offset "
+                             "and the angle of the selected component (E)")
         self.a_constraint = A("Add distance constraint…", self.constraint_dialog, "Ctrl+K", icon="constraint")
         self.a_assembly = A("Save selection as assembly…", self.save_assembly)
         # tools (vertical strip)
@@ -416,7 +421,7 @@ class MainWindow(QMainWindow):
         self._align_menu(m.addMenu("&Align / distribute"))
         self._rotate_menu(m.addMenu("&Rotate"))
         m.addSeparator()
-        for a in (self.a_place, self.a_constraint, self.a_assembly):
+        for a in (self.a_exact, self.a_place, self.a_constraint, self.a_assembly):
             m.addAction(a)
         m = mb.addMenu("&View")
         for a in (self.a_fit, self.a_fit_table, self.a_zoom_sel, self.a_prev_view, self.a_zoom_in, self.a_zoom_out):
@@ -738,7 +743,7 @@ class MainWindow(QMainWindow):
                 a.setIcon(icons.icon(name))
             except RuntimeError:
                 pass
-        for w in (self.sidebar, self.drawer, self.nav):
+        for w in (self.sidebar, self.drawer, self.nav, self.placement):
             w.restyle()
         self.library.refresh_icons()
         self.my_parts.refresh()
@@ -877,10 +882,19 @@ class MainWindow(QMainWindow):
         self.empty_state.adjustSize()
         self.empty_state.move(max(10, (W - self.empty_state.width()) // 2), max(10, int(H * 0.38) - self.empty_state.height() // 2))
         y = 10
+        left = 10
         for b in (self.badge, self.outdated):
             if b.isVisible():
                 b.move(10, y)
                 y += b.height() + 6
+                left = max(left, 10 + b.width() + 10)
+        if self.placement.isVisible():
+            self.placement.adjustSize()
+            pw = self.placement.width()
+            if left + pw + 10 <= W:     # top centre, clear of the badges
+                self.placement.move(max(left, (W - pw) // 2), 10)
+            else:                        # narrow canvas: below the badges
+                self.placement.move(10, y)
         self.update_minimap_visibility()
 
     def update_overlays(self):
@@ -890,6 +904,7 @@ class MainWindow(QMainWindow):
         sim = self.scene_model.sim
         self.badge.set_scale(sim.gaussian_scale, sim.gaussian)
         self.outdated.setVisible(self.sim_outdated)
+        self.placement.sync()
         self.place_overlays()
 
     def _update_status(self):
@@ -1535,6 +1550,8 @@ class MainWindow(QMainWindow):
                     self.items[c.id].setSelected(True)
             self._selection_guard = False
         ids = self.selected_ids()
+        if self.placement.cid is not None and ids != [self.placement.cid]:
+            self.placement.close_bar()
         self.update_handle()
         self.props.refresh()
         self.sel_label.setText(f"{len(ids)} selected" if ids else "")
@@ -2076,6 +2093,7 @@ class MainWindow(QMainWindow):
                 act = ml.addAction(l.name)
                 act.triggered.connect(lambda _=False, lid=l.id, ids=self.selected_ids(): self.set_params_many(ids, "layer", lid))
             m.addSeparator()
+            m.addAction(self.a_exact)
             m.addAction(self.a_place)
             m.addAction(self.a_constraint)
             if c.ctype.is_cavity:
@@ -2220,6 +2238,8 @@ class MainWindow(QMainWindow):
         return r == QMessageBox.Discard
 
     def set_scene(self, scene: Scene, path: str | None):
+        if hasattr(self, "placement"):
+            self.placement.close_bar()
         self._selection_guard = True
         self.lab.clearSelection()
         self._selection_guard = False
@@ -2430,6 +2450,18 @@ class MainWindow(QMainWindow):
         export_simulation_data(self)
 
     # ------------------------------------------------------------------ dialogs
+    def exact_placement(self):
+        ids = self.selected_ids()
+        if len(ids) != 1:
+            self.message("Select one component for exact placement", 4000)
+            return
+        if not self.placement.show_for(ids[0]):
+            c = self.scene_model.get(ids[0])
+            self.message(f"{c.name} is not on a traced beam - use Place relative to… (Ctrl+P) instead", 6000)
+            return
+        self.placement.along.setFocus(Qt.ShortcutFocusReason)
+        self.placement.along.selectAll()
+
     def place_relative_dialog(self):
         from .dialogs import PlaceRelativeDialog
         comps = self.selected_components()

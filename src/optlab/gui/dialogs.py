@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -70,17 +71,16 @@ def table_rect(win: "MainWindow") -> QRectF:
     return QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM).adjusted(-15, -15, 15, 15)
 
 
-def export_image(win: "MainWindow", path: str, rect: QRectF, width_px: int | None = None, dpi: float = 300.0,
-                 transparent: bool = False, background: str = "#ffffff", table: bool = True, rays: bool = True,
-                 gaussian: bool = True, labels: bool = True, annotations: bool = True) -> str:
-    """Render ``rect`` (scene units = mm) to PNG / SVG / PDF.
+@contextmanager
+def export_scene(win: "MainWindow", transparent: bool = False, background: str = "#ffffff", table: bool = True,
+                 rays: bool = True, gaussian: bool = True, labels: bool = True, annotations: bool = True):
+    """Prepare the canvas scene for an export render (content toggles, no selection, export look).
 
-    PNG: ``width_px`` pixels wide (default: 1:1 scale at ``dpi``).
-    SVG / PDF: true scale (1 mm on the table = 1 mm on the page).
-    """
-    fmt = os.path.splitext(path)[1].lower().lstrip(".")
+    Used by :func:`export_image` and by the export preview, so the preview shows exactly what is written."""
     lab = win.lab
     sel = [it for it in lab.selectedItems()]
+    guard = win._selection_guard
+    win._selection_guard = True
     for it in sel:
         it.setSelected(False)
     hidden = []
@@ -113,6 +113,29 @@ def export_image(win: "MainWindow", path: str, rect: QRectF, width_px: int | Non
     lab.export_background = None if transparent else QColor(background)
     lab.export_table = table and (tlayer is None or tlayer.export)
     try:
+        yield lab
+    finally:
+        lab.export_mode = False
+        lab.export_background = None
+        lab.export_table = True
+        for it in hidden:
+            it.show()
+        for it in sel:
+            it.setSelected(True)
+        win._selection_guard = guard
+        win.update_handle()
+
+
+def export_image(win: "MainWindow", path: str, rect: QRectF, width_px: int | None = None, dpi: float = 300.0,
+                 transparent: bool = False, background: str = "#ffffff", table: bool = True, rays: bool = True,
+                 gaussian: bool = True, labels: bool = True, annotations: bool = True) -> str:
+    """Render ``rect`` (scene units = mm) to PNG / SVG / PDF.
+
+    PNG: ``width_px`` pixels wide (default: 1:1 scale at ``dpi``).
+    SVG / PDF: true scale (1 mm on the table = 1 mm on the page).
+    """
+    fmt = os.path.splitext(path)[1].lower().lstrip(".")
+    with export_scene(win, transparent, background, table, rays, gaussian, labels, annotations) as lab:
         w_mm, h_mm = rect.width(), rect.height()
         if fmt == "png":
             if width_px is None:
@@ -160,29 +183,62 @@ def export_image(win: "MainWindow", path: str, rect: QRectF, width_px: int | Non
             qp.end()
         else:
             raise ValueError(f"unsupported export format {fmt!r}")
-    finally:
-        lab.export_mode = False
-        lab.export_background = None
-        lab.export_table = True
-        for it in hidden:
-            it.show()
-        for it in sel:
-            it.setSelected(True)
-        win.update_handle()
     return path
+
+
+def render_preview(win: "MainWindow", rect: QRectF, box: QSize, dpr: float = 1.0, **opts) -> QImage:
+    """Small image of exactly what :func:`export_image` would write for ``rect`` (aspect ratio kept).
+
+    A transparent background is shown on a checkerboard."""
+    w_mm, h_mm = max(rect.width(), 1e-6), max(rect.height(), 1e-6)
+    k = min(box.width() / w_mm, box.height() / h_mm)
+    w, h = max(1, int(w_mm * k * dpr)), max(1, int(h_mm * k * dpr))
+    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(dpr)
+    transparent = opts.get("transparent", False)
+    qp = QPainter(img)
+    if transparent:
+        cell = 8
+        for yy in range(0, h, cell):
+            for xx in range(0, w, cell):
+                qp.fillRect(xx, yy, cell, cell, QColor("#ffffff" if (xx // cell + yy // cell) % 2 else "#d9dde2"))
+    else:
+        img.fill(QColor(opts.get("background", "#ffffff")))
+    qp.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
+    with export_scene(win, **opts) as lab:
+        lab.render(qp, QRectF(0, 0, w / dpr, h / dpr), rect, Qt.KeepAspectRatio)
+    qp.end()
+    return img
 
 
 class ExportDialog(QDialog):
     PRESETS = [("Full HD (1920 px wide)", 1920, None), ("4K (3840 px wide)", 3840, None),
                ("8K (7680 px wide)", 7680, None), ("1:1 at 150 dpi", None, 150), ("1:1 at 300 dpi", None, 300),
                ("1:1 at 600 dpi", None, 600), ("Custom width", -1, None)]
+    PREVIEW = QSize(460, 320)
 
     def __init__(self, win: "MainWindow", region: QRectF | None = None):
         super().__init__(win)
         self.win = win
         self.region = region
         self.setWindowTitle("Export image")
-        lay = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
+        outer.setSpacing(14)
+        left = QVBoxLayout()
+        self.preview = QLabel()
+        self.preview.setObjectName("exportPreview")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedSize(self.PREVIEW.width() + 20, self.PREVIEW.height() + 20)
+        self.preview.setProperty("role", "card")
+        self.preview.setToolTip("Preview of the exported image (same renderer as the export)")
+        left.addWidget(self.preview)
+        self.size_label = QLabel()
+        self.size_label.setProperty("role", "secondary")
+        self.size_label.setWordWrap(True)
+        left.addWidget(self.size_label)
+        left.addStretch(1)
+        outer.addLayout(left)
+        lay = QVBoxLayout()
         f = QFormLayout()
         self.fmt = QComboBox()
         for k, v in (("png", "PNG (raster)"), ("svg", "SVG (vector, true scale)"), ("pdf", "PDF (vector, true scale)")):
@@ -219,16 +275,29 @@ class ExportDialog(QDialog):
                                 ("labels", "Labels and text", True), ("annotations", "Dimensions and constraints", True)):
             c = QCheckBox(label)
             c.setChecked(val)
+            c.toggled.connect(self._schedule_preview)
             self.cb[key] = c
             g.addWidget(c)
         lay.addWidget(gb)
-        self.size_label = QLabel()
-        lay.addWidget(self.size_label)
+        note = QLabel("The exported image uses the light, print-friendly table look regardless of the app theme. "
+                      "Exporting never changes the simulation.")
+        note.setProperty("role", "tertiary")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        lay.addStretch(1)
         for w in (self.fmt, self.area, self.preset):
             w.currentIndexChanged.connect(self._update)
+        self.area.currentIndexChanged.connect(self._schedule_preview)
         self.custom_w.valueChanged.connect(self._update)
         lay.addWidget(_form_buttons(self, "Export…"))
+        outer.addLayout(lay, 1)
+        from PySide6.QtCore import QTimer
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(80)
+        self._preview_timer.timeout.connect(self.update_preview)
         self._update()
+        self.update_preview()
 
     def rect(self) -> QRectF:
         a = self.area.currentData()
@@ -257,12 +326,29 @@ class ExportDialog(QDialog):
     def _update(self):
         r = self.rect()
         fmt = self.fmt.currentData()
+        self.custom_w.setEnabled(fmt == "png" and self.preset.currentData()[0] == -1)
+        self.preset.setEnabled(fmt == "png")
+        self.dpi.setEnabled(fmt == "pdf")
         if fmt == "png":
             w, _ = self._width(r)
             h = int(round(w * r.height() / max(r.width(), 1e-9)))
-            self.size_label.setText(f"Region {r.width():.1f} × {r.height():.1f} mm → {w} × {h} px")
+            mp = w * h / 1e6
+            self.size_label.setText(f"Region {r.width():.1f} × {r.height():.1f} mm → {w} × {h} px ({mp:.1f} MP)")
         else:
-            self.size_label.setText(f"Region {r.width():.1f} × {r.height():.1f} mm, exported at true scale")
+            self.size_label.setText(f"Region {r.width():.1f} × {r.height():.1f} mm, exported at true scale "
+                                    "(1 mm on the table = 1 mm on the page)")
+
+    def _schedule_preview(self, *_):
+        self._preview_timer.start()
+
+    def options(self) -> dict:
+        return {k: c.isChecked() for k, c in self.cb.items()}
+
+    def update_preview(self):
+        from PySide6.QtGui import QPixmap
+        dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 1.0
+        img = render_preview(self.win, self.rect(), self.PREVIEW, dpr, **self.options())
+        self.preview.setPixmap(QPixmap.fromImage(img))
 
     def accept(self):
         fmt = self.fmt.currentData()
@@ -275,8 +361,7 @@ class ExportDialog(QDialog):
         w, d = self._width(r)
         try:
             export_image(self.win, path, r, width_px=w if fmt == "png" else None,
-                         dpi=d or (self.dpi.value() if fmt == "pdf" else 300),
-                         **{k: c.isChecked() for k, c in self.cb.items()})
+                         dpi=d or (self.dpi.value() if fmt == "pdf" else 300), **self.options())
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
             return

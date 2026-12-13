@@ -192,7 +192,8 @@ QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QPlainTextEdit, QTextEdit {{
 QPlainTextEdit, QTextEdit {{ padding: 4px; }}
 QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover {{ border-color: {t.border_strong}; }}
 QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {t.accent}; }}
-QLineEdit:disabled, QComboBox:disabled {{ color: {t.text3}; background: {t.surface}; }}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {t.text3};
+    background: {t.surface}; }}
 QLineEdit[role="search"] {{ padding-left: 8px; border-radius: {rl}px; }}
 QLineEdit[role="number"] {{ font-family: "{FONT_FAMILY}"; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
