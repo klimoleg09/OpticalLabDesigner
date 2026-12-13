@@ -339,3 +339,148 @@ def test_catalogue_select_favourite_copy_and_preview(win, qapp):
     cat.search.setText("no such part zzz")
     assert cat.tree.topLevelItemCount() == 0 and "No part found" in cat.details.toPlainText()
     assert not cat.btn_insert.isEnabled()
+
+
+# ---------------------------------------------------------------------------- canvas navigation
+
+def _centre(view):
+    vp = view.viewport()
+    from PySide6.QtCore import QPoint
+    return view.mapToScene(QPoint(vp.width() // 2, vp.height() // 2))
+
+
+def _focus_view(win, qapp, scale=50.0):
+    v = win.view
+    win.activateWindow()
+    v.setFocus()
+    v.set_scale(scale)
+    v.centerOn(500.0, -300.0)
+    qapp.processEvents()
+    return v
+
+
+def test_wasd_pans_continuously_and_stops_on_release(win, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from optlab.gui.canvas import KEY_PAN_TAP
+    v = _focus_view(win, qapp)
+    c0 = _centre(v)
+    QTest.keyPress(v, Qt.Key_D)
+    c1 = _centre(v)
+    assert c1.x() - c0.x() == pytest.approx(KEY_PAN_TAP / 50.0, abs=0.03)   # immediate step, in scene mm
+    QTest.qWait(250)                                    # held: keeps moving
+    c2 = _centre(v)
+    assert c2.x() > c1.x() + 1.0 and c2.y() == pytest.approx(c0.y(), abs=1e-6)
+    QTest.keyRelease(v, Qt.Key_D)
+    c3 = _centre(v)
+    QTest.qWait(120)
+    assert _centre(v).x() == pytest.approx(c3.x(), abs=1e-9)                # stopped
+    assert not v._pan_timer.isActive()
+    QTest.keyPress(v, Qt.Key_W)                         # W shows what lies above: scene y decreases
+    QTest.keyRelease(v, Qt.Key_W)
+    assert _centre(v).y() < c3.y() - 0.5
+    # Shift: three times the step
+    c4 = _centre(v)
+    QTest.keyPress(v, Qt.Key_A, Qt.ShiftModifier)
+    QTest.keyRelease(v, Qt.Key_A, Qt.ShiftModifier)
+    assert c4.x() - _centre(v).x() == pytest.approx(3 * KEY_PAN_TAP / 50.0, abs=0.05)
+
+
+def test_pan_speed_is_constant_on_screen_at_any_zoom(win, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    for s in (0.3, 20.0, 1500.0):
+        v = _focus_view(win, qapp, s)
+        c0 = _centre(v)
+        QTest.keyPress(v, Qt.Key_S)
+        QTest.keyRelease(v, Qt.Key_S)
+        assert (_centre(v).y() - c0.y()) * s == pytest.approx(40.0, abs=1.0)
+
+
+def test_s_and_a_pan_instead_of_toggling_snap_or_angle_tool(win, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    assert win.a_snap.shortcut().toString() == "G"
+    assert win.tool_actions["angle"].shortcut().toString() == "Shift+M"
+    v = _focus_view(win, qapp)
+    snap = win.a_snap.isChecked()
+    c0 = _centre(v)
+    for k in (Qt.Key_S, Qt.Key_A):
+        QTest.keyPress(v, k)
+        QTest.keyRelease(v, k)
+    assert win.a_snap.isChecked() == snap and v.tool == "select"
+    c1 = _centre(v)
+    assert c1.y() > c0.y() and c1.x() < c0.x()
+
+
+def test_arrow_keys_pan_without_selection_and_nudge_with_selection(win, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    win.open_example("telescope")
+    v = _focus_view(win, qapp)
+    v.scene().clearSelection()
+    c0 = _centre(v)
+    QTest.keyPress(v, Qt.Key_Right)
+    QTest.keyRelease(v, Qt.Key_Right)
+    assert _centre(v).x() > c0.x()
+    lens = _by_name(win, "L1 f=50")
+    x0 = lens.x
+    win._select_ids([lens.id])
+    qapp.processEvents()
+    c1 = _centre(v)
+    QTest.keyClick(v, Qt.Key_Right)
+    assert _by_name(win, "L1 f=50").x == pytest.approx(x0 + win.nudge_step)
+    assert _centre(v).x() == pytest.approx(c1.x())
+
+
+def test_focus_loss_stops_keyboard_panning(win, qapp):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QFocusEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    v = _focus_view(win, qapp)
+    QTest.keyPress(v, Qt.Key_D)
+    assert v._pan_timer.isActive()
+    QApplication.sendEvent(v, QFocusEvent(QEvent.FocusOut, Qt.OtherFocusReason))
+    assert not v._pan_timer.isActive() and not v._pan_keys
+    c = _centre(v)
+    QTest.qWait(80)
+    assert _centre(v).x() == pytest.approx(c.x())
+
+
+def _mouse(v, kind, pos, button, buttons):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    p = QPointF(*pos)
+    ev = QMouseEvent(kind, p, v.viewport().mapToGlobal(p), button, buttons, Qt.NoModifier)
+    QApplication.sendEvent(v.viewport(), ev)
+
+
+def test_right_drag_pans_and_right_click_opens_context_menu(win, qapp, monkeypatch):
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtWidgets import QApplication
+    calls = []
+    monkeypatch.setattr(win, "show_context_menu", lambda *a: calls.append(a))
+    v = _focus_view(win, qapp, 10.0)
+    c0 = _centre(v)
+    R, N = Qt.RightButton, Qt.NoButton
+    _mouse(v, QEvent.MouseButtonPress, (300, 200), R, R)
+    for x in (305, 330, 400):
+        _mouse(v, QEvent.MouseMove, (x, 200), N, R)
+    _mouse(v, QEvent.MouseButtonRelease, (400, 200), R, N)
+    # dragging the table 100 px to the right shows what lay 10 mm further left; no menu after a drag
+    assert c0.x() - _centre(v).x() == pytest.approx(100 / 10.0, abs=0.15)
+    # Qt's own context-menu event after a mouse release is swallowed (the release decides)
+    QApplication.sendEvent(v.viewport(), QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(400, 200), QPoint(400, 200)))
+    assert calls == []
+    # a click without movement opens the menu at the press position
+    _mouse(v, QEvent.MouseButtonPress, (250, 150), R, R)
+    _mouse(v, QEvent.MouseMove, (251, 151), N, R)       # below the drag threshold
+    _mouse(v, QEvent.MouseButtonRelease, (251, 151), R, N)
+    assert len(calls) == 1
+    # the keyboard menu key still works
+    QApplication.sendEvent(v.viewport(), QContextMenuEvent(QContextMenuEvent.Keyboard, QPoint(10, 10), QPoint(10, 10)))
+    assert len(calls) == 2

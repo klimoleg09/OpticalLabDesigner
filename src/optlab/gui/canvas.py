@@ -14,10 +14,11 @@ import random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QLineF, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QTransform)
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QRubberBand
+from PySide6.QtWidgets import (QApplication, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView,
+                               QRubberBand)
 
 from ..model.component import Component
 from .symbols import MM, Style, item_rect, paint_component
@@ -813,6 +814,14 @@ class TextItem(QGraphicsSimpleTextItem):
 # view
 # ---------------------------------------------------------------------------
 
+# keyboard panning: direction in viewport pixels (+x right, +y down); W/up shows what lies above
+PAN_KEYS = {Qt.Key_W: (0, -1), Qt.Key_A: (-1, 0), Qt.Key_S: (0, 1), Qt.Key_D: (1, 0)}
+ARROW_PAN_KEYS = {Qt.Key_Up: (0, -1), Qt.Key_Left: (-1, 0), Qt.Key_Down: (0, 1), Qt.Key_Right: (1, 0)}
+KEY_PAN_SPEED = 900.0      # screen px / s while a pan key is held (independent of the zoom)
+KEY_PAN_FAST = 3.0         # factor with Shift
+KEY_PAN_TAP = 40.0         # px moved immediately on a key press, so a short tap still moves
+
+
 class LabView(QGraphicsView):
     cursorMoved = Signal(float, float)
     zoomChanged = Signal(float)
@@ -845,6 +854,14 @@ class LabView(QGraphicsView):
         self.angle_value: float | None = None
         self._drag_preview = None       # (component, world point, how, segment)
         self._preview_cache: dict[tuple, Component] = {}
+        self._pan_keys: list[int] = []          # pan keys currently held, in press order
+        self._pan_fast = False
+        self._pan_rest = QPointF()               # sub-pixel remainder of keyboard panning
+        self._pan_clock = QElapsedTimer()
+        self._pan_timer = QTimer(self)
+        self._pan_timer.setInterval(15)
+        self._pan_timer.timeout.connect(self._key_pan_step)
+        self._rpan: dict | None = None           # right-button press: pans if dragged, else context menu
         self.setFocusPolicy(Qt.StrongFocus)
 
     # ----- zoom -----
@@ -901,7 +918,73 @@ class LabView(QGraphicsView):
         return False      # Tab toggles the canvas-only mode instead of moving the focus
 
     # ----- pan / tools -----
+    def pan_pixels(self, dx: float, dy: float):
+        """Move the view by (dx, dy) viewport pixels: positive dx shows what lies to the right."""
+        p = self._pan_rest + QPointF(dx, dy)
+        ix, iy = int(round(p.x())), int(round(p.y()))
+        self._pan_rest = QPointF(p.x() - ix, p.y() - iy)
+        if ix:
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + ix)
+        if iy:
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() + iy)
+        if ix or iy:
+            self.win.minimap_update()
+
+    def _pan_dir(self, key: int, mods) -> tuple[int, int] | None:
+        if mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return None
+        if key in PAN_KEYS:
+            return PAN_KEYS[key]
+        if key in ARROW_PAN_KEYS and not self.win.selected_ids():
+            return ARROW_PAN_KEYS[key]      # with a selection the arrow keys nudge it instead
+        return None
+
+    def _key_pan_vector(self) -> tuple[float, float]:
+        dx = dy = 0
+        for k in self._pan_keys:
+            d = PAN_KEYS.get(k) or ARROW_PAN_KEYS.get(k) or (0, 0)
+            dx += d[0]
+            dy += d[1]
+        dx, dy = max(-1, min(1, dx)), max(-1, min(1, dy))
+        n = math.hypot(dx, dy)
+        return (dx / n, dy / n) if n else (0.0, 0.0)
+
+    def _key_pan_step(self):
+        if not self._pan_keys:
+            self.stop_key_pan()
+            return
+        dt = min(self._pan_clock.restart() / 1000.0, 0.05)
+        ux, uy = self._key_pan_vector()
+        v = KEY_PAN_SPEED * (KEY_PAN_FAST if self._pan_fast else 1.0) * dt
+        self.pan_pixels(ux * v, uy * v)
+
+    def stop_key_pan(self):
+        self._pan_keys.clear()
+        self._pan_timer.stop()
+        self._pan_rest = QPointF()
+
+    def focusOutEvent(self, ev):
+        self.stop_key_pan()           # a key released while another widget has the focus must not keep panning
+        if self._space:
+            self._space = False
+            self.viewport().unsetCursor()
+        super().focusOutEvent(ev)
+
     def keyPressEvent(self, ev):
+        if ev.key() == Qt.Key_Shift:
+            self._pan_fast = True
+        d = self._pan_dir(ev.key(), ev.modifiers())
+        if d is not None:
+            if not ev.isAutoRepeat() and ev.key() not in self._pan_keys:
+                self._pan_keys.append(ev.key())
+                self._pan_fast = bool(ev.modifiers() & Qt.ShiftModifier)
+                tap = KEY_PAN_TAP * (KEY_PAN_FAST if self._pan_fast else 1.0)
+                self.pan_pixels(d[0] * tap, d[1] * tap)
+                if not self._pan_timer.isActive():
+                    self._pan_clock.start()
+                    self._pan_timer.start()
+            ev.accept()
+            return
         if ev.key() == Qt.Key_Space and not ev.isAutoRepeat():
             self._space = True
             self.viewport().setCursor(Qt.OpenHandCursor)
@@ -921,6 +1004,14 @@ class LabView(QGraphicsView):
         super().keyPressEvent(ev)
 
     def keyReleaseEvent(self, ev):
+        if ev.key() == Qt.Key_Shift:
+            self._pan_fast = False
+        if not ev.isAutoRepeat() and ev.key() in self._pan_keys:
+            self._pan_keys.remove(ev.key())
+            if not self._pan_keys:
+                self.stop_key_pan()
+            ev.accept()
+            return
         if ev.key() == Qt.Key_Space and not ev.isAutoRepeat():
             self._space = False
             self.viewport().unsetCursor()
@@ -928,6 +1019,11 @@ class LabView(QGraphicsView):
         super().keyReleaseEvent(ev)
 
     def mousePressEvent(self, ev):
+        if ev.button() == Qt.RightButton:
+            # right button: drag to pan, click (no movement) for the context menu - see mouseReleaseEvent
+            self._rpan = {"origin": ev.position(), "last": ev.position(), "moved": False}
+            ev.accept()
+            return
         if ev.button() == Qt.MiddleButton or (ev.button() == Qt.LeftButton and (self._space or self.tool == "pan")):
             self._panning = True
             self._pan_start = ev.position()
@@ -955,6 +1051,19 @@ class LabView(QGraphicsView):
         sp = self.mapToScene(ev.position().toPoint())
         wx, wy = to_world(sp)
         self.cursorMoved.emit(wx, wy)
+        if self._rpan is not None and ev.buttons() & Qt.RightButton:
+            pos = ev.position()
+            if not self._rpan["moved"]:
+                if (pos - self._rpan["origin"]).manhattanLength() < QApplication.startDragDistance():
+                    ev.accept()
+                    return
+                self._rpan["moved"] = True
+                self.viewport().setCursor(Qt.ClosedHandCursor)
+            d = pos - self._rpan["last"]
+            self._rpan["last"] = pos
+            self.pan_pixels(-d.x(), -d.y())
+            ev.accept()
+            return
         if self._panning:
             d = ev.position() - self._pan_start
             self._pan_start = ev.position()
@@ -974,6 +1083,16 @@ class LabView(QGraphicsView):
         super().mouseMoveEvent(ev)
 
     def mouseReleaseEvent(self, ev):
+        if ev.button() == Qt.RightButton and self._rpan is not None:
+            rp, self._rpan = self._rpan, None
+            if rp["moved"]:
+                self._pan_rest = QPointF()
+                self.viewport().setCursor(Qt.OpenHandCursor if (self._space or self.tool == "pan") else Qt.ArrowCursor)
+            else:
+                p = rp["origin"].toPoint()
+                self.win.show_context_menu(self.viewport().mapToGlobal(p), self.itemAt(p), self.mapToScene(p))
+            ev.accept()
+            return
         if self._panning and ev.button() in (Qt.MiddleButton, Qt.LeftButton):
             self._panning = False
             self.viewport().setCursor(Qt.OpenHandCursor if (self._space or self.tool == "pan") else Qt.ArrowCursor)
@@ -991,6 +1110,10 @@ class LabView(QGraphicsView):
             self.win.end_drag()
 
     def contextMenuEvent(self, ev):
+        from PySide6.QtGui import QContextMenuEvent
+        if ev.reason() == QContextMenuEvent.Mouse:
+            ev.accept()          # the right-button release opens the menu, unless the button was dragged to pan
+            return
         item = self.itemAt(ev.pos())
         self.win.show_context_menu(ev.globalPos(), item, self.mapToScene(ev.pos()))
 
@@ -1053,6 +1176,8 @@ class LabView(QGraphicsView):
         sp = self.mapToScene(ev.position().toPoint())
         self._drag_preview = None
         self.viewport().update()
+        if self._ours(md):
+            self.setFocus(Qt.MouseFocusReason)   # so W A S D pan right after a drop (the placement bar may take it)
         if md.hasFormat(MIME_PART):
             self.win.add_catalog_part(bytes(md.data(MIME_PART)).decode(), to_world(sp))
             ev.acceptProposedAction()

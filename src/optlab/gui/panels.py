@@ -405,7 +405,8 @@ class PropertiesPanel(QScrollArea):
         f.addRow(b)
         lay.addWidget(Section(self.win, "Optical table", body))
         tips = _secondary("Drag components from the library onto the table; dropped on a beam they align "
-                          "automatically. Arrow keys nudge, R rotates, Alt suspends snapping, Space+drag pans, "
+                          "automatically. Move around with W A S D (Shift: faster) or by dragging with the right "
+                          "mouse button. Arrow keys nudge the selection, R rotates, Alt suspends snapping, "
                           "Tab shows the canvas only. The table appearance is independent of the app theme and "
                           "never changes the simulation.")
         tb = QWidget()

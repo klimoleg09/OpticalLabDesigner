@@ -316,9 +316,10 @@ class MainWindow(QMainWindow):
         self.tool_actions = {}
         for name, label, key, tip, ic in (
                 ("select", "Select", "V", "Select, move (drag) and rubber-band select", "select"),
-                ("pan", "Pan", "H", "Pan the view (also: middle mouse, Space+drag)", "pan"),
+                ("pan", "Pan", "H", "Pan the view (also: right- or middle-drag, Space+drag, W A S D keys)", "pan"),
                 ("measure", "Measure distance", "M", "Click two components or points to add a dimension", "measure"),
-                ("angle", "Measure angle", "A", "Click three points (vertex second) to measure an angle", "angle"),
+                ("angle", "Measure angle", "Shift+M", "Click three points (vertex second) to measure an angle",
+                 "angle"),
                 ("constraint", "Distance constraint", "C", "Click two components to add a distance constraint",
                  "constraint"),
                 ("text", "Text", "T", "Click to place a text annotation", "text"),
@@ -355,7 +356,8 @@ class MainWindow(QMainWindow):
         self.a_prev_view = A("Previous view", self.previous_view, "Backspace", icon="prev_view")
         self.a_zoom_in = A("Zoom in", lambda: self.view.zoom_by(1.25), "Ctrl++", icon="zoom_in")
         self.a_zoom_out = A("Zoom out", lambda: self.view.zoom_by(0.8), "Ctrl+-", icon="zoom_out")
-        self.a_snap = A("Snapping", lambda v: self.set_snap("enabled", v), "S", True, self.scene_model.snap.enabled,
+        # G, not S: W A S D pan the canvas
+        self.a_snap = A("Snapping", lambda v: self.set_snap("enabled", v), "G", True, self.scene_model.snap.enabled,
                         tip="Snap to holes, beams and components (hold Alt while dragging to suspend)", icon="magnet")
         self.a_minimap = A("Mini-map", self.set_minimap, None, True,
                            self.settings.value("minimap", "true") in (True, "true"), icon="minimap")
@@ -2507,7 +2509,10 @@ class MainWindow(QMainWindow):
             if a.shortcut().toString():
                 rows.append((a.text().replace("&", ""), a.shortcut().toString()))
         rows += [("Nudge selection", "Arrow keys (Ctrl: 0.1 mm, Shift: one hole spacing)"),
-                 ("Rotate selection by the angle step", "R / Shift+R"), ("Pan", "Middle mouse, Space + drag, Shift + wheel"),
+                 ("Rotate selection by the angle step", "R / Shift+R"),
+                 ("Pan (hold; Shift: faster)", "W A S D, or arrow keys when nothing is selected"),
+                 ("Pan with the mouse", "Right- or middle-drag, Space + drag, Shift + wheel"),
+                 ("Context menu", "Right click (without dragging)"),
                  ("Zoom at cursor", "Mouse wheel / pinch"), ("Suspend snapping while dragging", "Alt"),
                  ("Cancel tool", "Esc")]
         txt = "<table>" + "".join(f"<tr><td>{n}</td><td>&nbsp;&nbsp;<b>{k}</b></td></tr>" for n, k in sorted(set(rows))) + "</table>"

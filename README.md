@@ -49,8 +49,17 @@ py -3.12 -m venv .venv
   * the layout is remembered between sessions.
 
   Screenshots are in `docs/screenshots/ui_redesign/`.
-* **Workspace**: infinite canvas, zoom at the cursor (wheel / pinch), pan
-  (middle mouse, Space+drag, Shift+wheel, trackpad), mini-map, scale bar.
+* **Workspace**: infinite canvas, zoom at the cursor (wheel / pinch), mini-map
+  and scale bar. Ways to pan:
+  * hold **W A S D**, or the arrow keys when nothing is selected (Shift is
+    faster); the speed on screen is the same at every zoom;
+  * drag with the **right mouse button** (a right click without dragging
+    still opens the context menu);
+  * drag with the middle mouse button, or Space + drag;
+  * Shift + wheel, or the trackpad.
+
+  Snapping is toggled with G and the angle tool is Shift+M, because S and A
+  pan.
   Optical table background (realistic table, breadboard, grid, white, dark)
   with 25 mm metric or 1 inch imperial hole patterns, and layers.
 * **Component library**: about 70 components with original vector artwork.

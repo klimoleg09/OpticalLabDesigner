@@ -97,6 +97,18 @@ a physical 1366 × 768 screen.
 - Mode-matching envelope reproduces the reported w_in, w_cav and waist positions.
 - All pre-existing tests (physics, model, GUI, catalogue) and the executable self-test.
 
+### Canvas navigation (added after the redesign, 2026-12-13)
+- Holding W A S D pans the view, as do the arrow keys when nothing is
+  selected; Shift makes it 3× faster. The speed is set in screen pixels, so
+  it does not depend on the zoom.
+- Dragging with the right mouse button pans; a right click without dragging
+  opens the context menu.
+- Snapping moved from S to G, and the angle tool from A to Shift+M.
+- Six tests cover this using synthesised events. Not covered: a real mouse
+  and keyboard on Windows, in particular Windows' own context-menu message
+  after a right-drag. That message is ignored by design; only the
+  right-button release opens the menu.
+
 ### Implemented, incompletely tested
 - Mouse-driven interaction: hover highlights, drag preview with beam snapping, rubber-band selection, double-click editing of dimensions, animated fit/previous view, minimap navigation. Exercised by hand and in screenshots, not with real mouse events in tests.
 - Plot hover readout and the matching marker on the canvas.
