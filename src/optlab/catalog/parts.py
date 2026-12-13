@@ -406,23 +406,83 @@ def search(query: str, family: str | None = None, limit: int = 500) -> list[Part
         out.append(exact)
     pref = [p for p in parts if p.part_no.lower().startswith(q) and p not in out]
     out += sorted(pref, key=lambda p: p.part_no)
-    words = [w for w in re.split(r"[\s,]+", q.replace("f=", "f ").replace("mm", " ")) if w]
+    tokens = query_tokens(q)
     for p in parts:
         if p in out:
             continue
-        txt = p.search_text()
-        ok = True
-        for w in words:
-            if re.fullmatch(r"\d+(\.\d+)?", w):
-                f = p.specs.get("f")
-                num = float(w)
-                if not ((f is not None and abs(abs(f) * 1e3 - num) <= max(0.6, 0.01 * num))
-                        or p.part_no.lower().startswith(w)):
-                    ok = False
-                    break
-            elif w not in txt:
-                ok = False
-                break
-        if ok:
+        if all(_token_matches(p, kind, val) for kind, val in tokens):
             out.append(p)
     return out[:limit]
+
+
+# abbreviations used in labs -> words of the catalogue descriptions
+SEARCH_SYNONYMS = {
+    "uvfs": "uv fused silica", "fs": "fused silica", "bk7": "n-bk7", "pcx": "plano-convex",
+    "pcv": "plano-concave", "dcx": "bi-convex", "dcv": "bi-concave", "biconvex": "bi-convex",
+    "biconcave": "bi-concave", "achro": "achromatic", "achromat": "achromatic", "doublet": "achromatic doublet",
+    "plano convex": "plano-convex", "plano concave": "plano-concave", "silver": "silver",
+    "dielectric": "dielectric", "caf2": "calcium fluoride",
+}
+_UNIT_RE = re.compile(r"(?<![\w.-])(?:(f)\s*=?\s*)?(\d+(?:\.\d+)?)\s*(mm|nm|µm|um|in|inch|\")?(?![\w.-])")
+
+
+def query_tokens(q: str) -> list[tuple[str, object]]:
+    """Split a free-text catalogue query into typed constraints.
+
+    ``100 mm`` -> focal length, diameter or radius; ``f=100`` -> focal length;
+    ``780 nm`` -> wavelength inside the coating band; ``1 in`` / ``1"`` -> diameter;
+    other words must appear in the description (abbreviations expanded)."""
+    q = " " + q.lower().replace("ø", " ") + " "
+    for k in sorted(SEARCH_SYNONYMS, key=len, reverse=True):
+        q = re.sub(rf"(?<![\w-]){re.escape(k)}(?![\w-])", SEARCH_SYNONYMS[k], q)
+    tokens: list[tuple[str, object]] = []
+
+    def unit(m):
+        f, num, u = m.group(1), float(m.group(2)), m.group(3)
+        if f:
+            tokens.append(("f", num))
+        elif u == "mm":
+            tokens.append(("mm", num))
+        elif u == "nm":
+            tokens.append(("nm", num))
+        elif u in ("µm", "um"):
+            tokens.append(("nm", num * 1e3))
+        elif u in ("in", "inch", '"'):
+            tokens.append(("mm_d", num * INCH))
+        else:
+            tokens.append(("num", m.group(2)))
+        return " "
+    rest = _UNIT_RE.sub(unit, q)
+    for w in re.split(r"[\s,]+", rest):
+        w = w.strip()
+        if w and w not in ("f", "=", "lens", "lenses", "nm", "mm"):
+            tokens.append(("word", w))
+    if " lens" in q and not any(k == "word" and "lens" in str(v) for k, v in tokens):
+        tokens.append(("word", "lens"))
+    return tokens
+
+
+def _close(a: float | None, b: float, rel=0.01, absol=0.6) -> bool:
+    return a is not None and math.isfinite(a) and abs(abs(a) - b) <= max(absol, rel * b)
+
+
+def _token_matches(p: Part, kind: str, val) -> bool:
+    s = p.specs
+    f_mm = s["f"] * 1e3 if isinstance(s.get("f"), (int, float)) else None
+    d_mm = s["diameter"] * 1e3 if isinstance(s.get("diameter"), (int, float)) else None
+    r_mm = s["roc"] * 1e3 if isinstance(s.get("roc"), (int, float)) else None
+    if kind == "f":
+        return _close(f_mm, val)
+    if kind == "mm":
+        return _close(f_mm, val) or _close(d_mm, val, 0.0, 0.3) or _close(r_mm, val)
+    if kind == "mm_d":
+        return _close(d_mm, val, 0.0, 0.4)
+    if kind == "nm":
+        band = s.get("band")
+        if band:
+            return band[0] * 1e9 - 1e-6 <= val <= band[1] * 1e9 + 1e-6
+        return p.family != "flat_mirror" and not s.get("coated")   # uncoated glass: any wavelength
+    if kind == "num":
+        return _close(f_mm, float(val)) or p.part_no.lower().startswith(str(val))
+    txt = p.search_text()
+    return str(val) in txt or (str(val) == "mirror" and "mirror" in p.family)

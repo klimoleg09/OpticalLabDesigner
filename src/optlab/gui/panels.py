@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QByteArray, QMimeData, QSize, Qt
 from PySide6.QtGui import QColor, QDrag, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
+                               QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+                               QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..model.component import CATEGORIES, REGISTRY, make_component
 from ..model.components import capability_text
@@ -208,15 +208,145 @@ class LibraryPanel(QWidget):
 # properties
 # ---------------------------------------------------------------------------
 
+class Section(QWidget):
+    """Collapsible inspector section; its open/closed state is remembered per title."""
+
+    def __init__(self, win, title: str, body: QWidget | None = None, collapsed: bool | None = None):
+        super().__init__()
+        from . import icons
+        self.win = win
+        self.title = title
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.head = QToolButton()
+        self.head.setProperty("role", "section")
+        self.head.setText(title)
+        self.head.setCheckable(True)
+        self.head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.head.setIconSize(QSize(14, 14))
+        lay.addWidget(self.head)
+        self.body = body or QWidget()
+        lay.addWidget(self.body)
+        line = QFrame()
+        line.setProperty("role", "divider")
+        line.setFixedHeight(1)
+        lay.addWidget(line)
+        stored = _collapsed_sections(win)
+        if collapsed is None:
+            collapsed = title in stored
+        self.head.setChecked(not collapsed)
+        self.body.setVisible(not collapsed)
+        self.head.setIcon(icons.icon("chevron_down" if not collapsed else "chevron_right", 14))
+        self.head.toggled.connect(self._toggle)
+
+    def _toggle(self, open_: bool):
+        from . import icons
+        self.body.setVisible(open_)
+        self.head.setIcon(icons.icon("chevron_down" if open_ else "chevron_right", 14))
+        stored = _collapsed_sections(self.win)
+        stored.discard(self.title) if open_ else stored.add(self.title)
+        self.win.settings.setValue("inspector_collapsed", sorted(stored))
+
+
+def _collapsed_sections(win) -> set:
+    v = win.settings.value("inspector_collapsed", [])
+    if isinstance(v, str):
+        v = [v]
+    return set(v or [])
+
+
+def _form(parent: QWidget | None = None) -> tuple[QWidget, QFormLayout]:
+    w = parent or QWidget()
+    f = QFormLayout(w)
+    f.setContentsMargins(2, 2, 2, 8)
+    f.setHorizontalSpacing(10)
+    f.setVerticalSpacing(5)
+    f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    return w, f
+
+
+def _secondary(text: str, wrap=True) -> QLabel:
+    lab = QLabel(text)
+    lab.setProperty("role", "secondary")
+    lab.setWordWrap(wrap)
+    return lab
+
+
+def _chip(text: str, color: str) -> QLabel:
+    from . import theme
+    t = theme.tokens()
+    lab = QLabel(f"<span style='color:{color}'>●</span>&nbsp;{html.escape(text)}")
+    lab.setProperty("role", "badge")
+    lab.setStyleSheet(f"QLabel {{ background: {t.surface2}; border-radius: 9px; padding: 2px 8px; color: {t.text}; }}")
+    return lab
+
+
+def _header_card(win, c=None, title="", subtitle="") -> QFrame:
+    from . import theme
+    t = theme.tokens()
+    card = QFrame()
+    card.setProperty("role", "card")
+    h = QHBoxLayout(card)
+    h.setContentsMargins(10, 8, 10, 8)
+    h.setSpacing(10)
+    if c is not None:
+        pm = QPixmap(88, 88)
+        pm.setDevicePixelRatio(2.0)
+        pm.fill(Qt.transparent)
+        qp = QPainter(pm)
+        qp.setRenderHint(QPainter.Antialiasing)
+        paint_icon(qp, c, 44, t.dark)
+        qp.end()
+        ic = QLabel()
+        ic.setPixmap(pm)
+        ic.setFixedSize(46, 46)
+        h.addWidget(ic, 0, Qt.AlignTop)
+    v = QVBoxLayout()
+    v.setSpacing(2)
+    tl = QLabel(title)
+    tl.setProperty("role", "title")
+    tl.setWordWrap(True)
+    v.addWidget(tl)
+    if subtitle:
+        v.addWidget(_secondary(subtitle))
+    if c is not None:
+        cap = theme.CAPABILITY[c.ctype.capability]
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        chip = _chip(cap[1], cap[0])
+        chip.setToolTip(capability_text(c.ctype.capability) +
+                        (f"\n{c.ctype.capability_note}" if c.ctype.capability_note else ""))
+        row.addWidget(chip)
+        if c.catalog:
+            pc = _chip(str(c.catalog.get("vendor", "Vendor part")), t.accent)
+            pc.setToolTip(f"{c.catalog.get('part', '')}: {c.catalog.get('title', '')}")
+            row.addWidget(pc)
+        if not c.simulate:
+            row.addWidget(_chip("excluded", t.warning))
+        if c.locked:
+            row.addWidget(_chip("locked", t.text3))
+        row.addStretch(1)
+        v.addLayout(row)
+    h.addLayout(v, 1)
+    return card
+
+
 class PropertiesPanel(QScrollArea):
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.win = win
         self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.fields: dict[str, tuple] = {}
         self.cid: str | None = None
         self.readout: QLabel | None = None
+        self.mount_label = None
         self._build_empty()
+        self._compact()
 
     # -- helpers
     def _unit(self, pd=None):
@@ -230,29 +360,33 @@ class PropertiesPanel(QScrollArea):
     def _clear(self):
         self.fields = {}
         self.readout = None
+        self.mount_label = None
         w = QWidget()
+        w.setProperty("role", "panel")
         self.setWidget(w)
         return w
 
-    def _build_empty(self):
+    def _outer(self) -> QVBoxLayout:
         w = self._clear()
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+        return lay
+
+    def _build_empty(self):
+        lay = self._outer()
         sc = self.win.scene_model
-        title = QLabel("<b>No selection</b>")
-        lay.addWidget(title)
-        info = QLabel(f"{len(sc.components)} components · {len(sc.constraints)} constraints · "
-                      f"{len(sc.dimensions)} dimensions")
-        info.setWordWrap(True)
-        lay.addWidget(info)
-        gb = QGroupBox("Table")
-        f = QFormLayout(gb)
+        lay.addWidget(_header_card(self.win, None, "No selection",
+                                   f"{len(sc.components)} components · {len(sc.constraints)} constraints · "
+                                   f"{len(sc.dimensions)} dimensions"))
+        body, f = _form()
         style = QComboBox()
-        for k, v in (("optical_table", "Realistic optical table"), ("breadboard", "Breadboard"), ("grid", "Grid"),
-                     ("white", "White"), ("dark", "Dark")):
+        for k, v in (("optical_table", "Optical table (stainless)"), ("breadboard", "Breadboard (anodised)"),
+                     ("grid", "Grid"), ("white", "Plain white"), ("dark", "Dark table")):
             style.addItem(v, k)
         style.setCurrentIndex(max(0, style.findData(sc.table.style)))
-        style.currentIndexChanged.connect(lambda i: self._table_set("style", style.itemData(i)))
-        f.addRow("Style", style)
+        style.currentIndexChanged.connect(lambda i: self.win.set_table_style(style.itemData(i)))
+        f.addRow("Appearance", style)
         sp = QComboBox()
         sp.addItem("25 mm (metric)", 0.025)
         sp.addItem("1 inch (imperial)", 0.0254)
@@ -267,33 +401,40 @@ class PropertiesPanel(QScrollArea):
         b = QPushButton("More table settings…")
         b.clicked.connect(self.win.table_dialog)
         f.addRow(b)
-        lay.addWidget(gb)
-        tip = QLabel("Tips: drag components from the library; drop them onto a beam to align them automatically. "
-                     "Arrow keys nudge, R rotates, Alt suspends snapping. Middle mouse or Space+drag pans.")
-        tip.setWordWrap(True)
-        tip.setStyleSheet("color: gray;")
-        lay.addWidget(tip)
+        lay.addWidget(Section(self.win, "Optical table", body))
+        tips = _secondary("Drag components from the library onto the table; dropped on a beam they align "
+                          "automatically. Arrow keys nudge, R rotates, Alt suspends snapping, Space+drag pans, "
+                          "Tab shows the canvas only. The table appearance is independent of the app theme and "
+                          "never changes the simulation.")
+        tb = QWidget()
+        tl = QVBoxLayout(tb)
+        tl.setContentsMargins(2, 2, 2, 8)
+        tl.addWidget(tips)
+        lay.addWidget(Section(self.win, "Tips", tb))
         lay.addStretch(1)
 
     def _table_set(self, key, val):
-        t = self.win.scene_model.table
-        if getattr(t, key) == val:
-            return
-        self.win.mutate("Table settings", lambda: setattr(t, key, val))
-        self.win.lab.update()
+        self.win.set_table_attr(key, val)
 
     def refresh(self):
         ids = self.win.selected_ids()
         if not ids:
             self.cid = None
             self._build_empty()
-            return
-        if len(ids) > 1:
+        elif len(ids) > 1:
             self.cid = None
             self._build_multi(ids)
-            return
-        self.cid = ids[0]
-        self._build_single(self.win.scene_model.components[ids[0]])
+        else:
+            self.cid = ids[0]
+            self._build_single(self.win.scene_model.components[ids[0]])
+        self._compact()
+
+    def _compact(self):
+        """Let combo boxes shrink with the dock (long glass / layer names elide instead of widening the panel)."""
+        for cb in self.widget().findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
+            cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def focus_first(self):
         for key in ("name",):
@@ -302,10 +443,14 @@ class PropertiesPanel(QScrollArea):
                 self.fields[key][0].selectAll()
 
     def _build_multi(self, ids):
-        w = self._clear()
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel(f"<b>{len(ids)} components selected</b>"))
+        lay = self._outer()
         comps = [self.win.scene_model.components[i] for i in ids]
+        kinds = sorted({c.ctype.name for c in comps})
+        lay.addWidget(_header_card(self.win, None, f"{len(ids)} components selected",
+                                   ", ".join(kinds[:4]) + (" …" if len(kinds) > 4 else "")))
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(2, 2, 2, 8)
         for attr, label in (("simulate", "Include in simulation"), ("locked", "Locked"), ("show_label", "Show labels"),
                             ("visible", "Visible")):
             cb = QCheckBox(label)
@@ -313,37 +458,44 @@ class PropertiesPanel(QScrollArea):
             cb.setTristate(len(vals) > 1)
             cb.setCheckState(Qt.PartiallyChecked if len(vals) > 1 else (Qt.Checked if vals.pop() else Qt.Unchecked))
             cb.clicked.connect(lambda v, a=attr: self.win.set_params_many(ids, a, bool(v)))
-            lay.addWidget(cb)
-        row = QHBoxLayout()
-        for key, txt in (("hcenter", "Same y"), ("vcenter", "Same x"), ("dist_h", "Distribute ↔"), ("dist_v", "Distribute ↕")):
+            v.addWidget(cb)
+        lay.addWidget(Section(self.win, "Properties", body))
+        body = QWidget()
+        g = QGridLayout(body)
+        g.setContentsMargins(2, 2, 2, 8)
+        g.setSpacing(4)
+        for i, (key, txt) in enumerate((("hcenter", "Same y"), ("vcenter", "Same x"), ("dist_h", "Distribute ↔"),
+                                        ("dist_v", "Distribute ↕"))):
             b = QPushButton(txt)
             b.clicked.connect(lambda _=False, k=key: self.win.align(k))
-            row.addWidget(b)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        for txt, fn in (("Group", self.win.group_selection), ("Ungroup", self.win.ungroup_selection),
-                        ("Place relative…", self.win.place_relative_dialog)):
+            g.addWidget(b, i // 2, i % 2)
+        for i, (txt, fn) in enumerate((("Group", self.win.group_selection), ("Ungroup", self.win.ungroup_selection))):
             b = QPushButton(txt)
             b.clicked.connect(fn)
-            row.addWidget(b)
-        lay.addLayout(row)
+            g.addWidget(b, 2, i)
+        b = QPushButton("Place relative…")
+        b.clicked.connect(self.win.place_relative_dialog)
+        g.addWidget(b, 3, 0, 1, 2)
+        lay.addWidget(Section(self.win, "Arrange", body))
         if len(ids) == 2:
             from ..model import constraints as K
             a, b = ids
-            txt = "<b>Distances</b><br>"
+            body, f = _form()
+            f.setRowWrapPolicy(QFormLayout.WrapAllRows)
             for mode, label in K.MODE_LABELS.items():
                 try:
-                    v = K.measure(self.win.scene_model, a, b, mode, self.win.result)
+                    val = K.measure(self.win.scene_model, a, b, mode, self.win.result)
                 except Exception:
-                    v = None
-                txt += f"{label}: {self.win.fmt(v) if v is not None else '— (not on a common beam path)'}<br>"
-            lab = QLabel(txt)
-            lab.setWordWrap(True)
-            lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            lay.addWidget(lab)
+                    val = None
+                lab = QLabel(self.win.fmt(val) if val is not None else "— (not on a common beam path)")
+                if val is None:
+                    lab.setProperty("role", "secondary")
+                lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                f.addRow(_secondary(label), lab)
             bt = QPushButton("Add distance constraint…")
             bt.clicked.connect(lambda: self.win.constraint_dialog(a, b))
-            lay.addWidget(bt)
+            f.addRow(bt)
+            lay.addWidget(Section(self.win, "Distances", body))
         lay.addStretch(1)
 
     def _value_edit(self, kind, value, pd=None, minimum=None, maximum=None, tip=""):
@@ -354,11 +506,14 @@ class PropertiesPanel(QScrollArea):
         e = ValueEdit(kind, value, unit, dec, minimum, maximum, tip)
         return e
 
-    def _catalog_box(self, c) -> QGroupBox:
+    def _catalog_box(self, c) -> QWidget:
         from ..catalog import find
+        from . import theme
+        t = theme.tokens()
         cat = c.catalog
-        gb = QGroupBox(f"Vendor part: {cat.get('vendor', '')} {cat.get('part', '')}")
-        v = QVBoxLayout(gb)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(2, 2, 2, 8)
         modified = False
         part = find(str(cat.get("part", "")))
         if part is not None:
@@ -373,11 +528,11 @@ class PropertiesPanel(QScrollArea):
                 elif k not in ("reversed",) and cur != val:
                     modified = True
                     break
-        txt = (f"{cat.get('title', '')}<br><a href='{cat.get('url', '')}'>Product page</a> · "
+        txt = (f"{html.escape(str(cat.get('title', '')))}<br><a href='{cat.get('url', '')}'>Product page</a> · "
                f"<a href='{cat.get('source', '')}'>datasheet table</a>"
-               f"<br><span style='color:gray'>Data retrieved {cat.get('retrieved', '')}</span>")
+               f"<br><span style='color:{t.text3}'>Data retrieved {cat.get('retrieved', '')}</span>")
         if modified:
-            txt += ("<br><span style='color:#c0392b'>Parameters were edited: the component no longer matches the "
+            txt += (f"<br><span style='color:{t.error}'>Parameters were edited: the component no longer matches the "
                     "datasheet.</span>")
         lab = QLabel(txt)
         lab.setWordWrap(True)
@@ -388,36 +543,31 @@ class PropertiesPanel(QScrollArea):
         if rows:
             tb = QTextBrowser()
             tb.setOpenExternalLinks(True)
+            tb.setFrameShape(QFrame.NoFrame)
             tb.setHtml("<table cellspacing=0 cellpadding=1>" + "".join(
-                f"<tr><td style='color:#555;padding-right:6px'>{html.escape(str(k))}</td>"
+                f"<tr><td style='color:{t.text2};padding-right:8px'>{html.escape(str(k))}</td>"
                 f"<td>{html.escape(str(val))}</td></tr>"
                 for k, val in rows if k not in ("Source",)) + "</table>"
-                + "".join(f"<p style='color:gray'>{html.escape(str(n))}</p>" for n in cat.get("notes") or []))
+                + "".join(f"<p style='color:{t.text3}'>{html.escape(str(n))}</p>" for n in cat.get("notes") or []))
             tb.setMaximumHeight(170)
             v.addWidget(tb)
-        return gb
+        return Section(self.win, f"Vendor part · {cat.get('vendor', '')} {cat.get('part', '')}", body)
 
     def _build_single(self, c):
-        w = self._clear()
-        outer = QVBoxLayout(w)
+        lay = self._outer()
         ct = c.ctype
-        head = QLabel(f"<b>{ct.name}</b> <span style='color:gray'>({ct.category})</span>")
-        head.setWordWrap(True)
-        outer.addWidget(head)
-        cap = QLabel(f"<span style='color:{CAP_COLORS[ct.capability].name()}'>●</span> {capability_text(ct.capability)}"
-                     + (f"<br><span style='color:gray'>{ct.capability_note}</span>" if ct.capability_note else ""))
-        cap.setWordWrap(True)
-        outer.addWidget(cap)
+        lay.addWidget(_header_card(self.win, c, html.escape(c.name), f"{ct.name} · {ct.category}"))
+        if ct.capability_note:
+            lay.addWidget(_secondary(ct.capability_note))
         if c.catalog:
-            outer.addWidget(self._catalog_box(c))
+            lay.addWidget(self._catalog_box(c))
 
-        gb = QGroupBox("Placement")
-        f = QFormLayout(gb)
+        body, f = _form()
         name = QLineEdit(c.name)
         name.editingFinished.connect(lambda: self.win.set_component_attr(c.id, "name", name.text().strip() or c.name, "Rename"))
         self.fields["name"] = (name, "text")
         f.addRow("Name", name)
-        for attr, label in (("x", "x (reference point)"), ("y", "y (reference point)")):
+        for attr, label in (("x", "x"), ("y", "y")):
             e = self._value_edit("length", getattr(c, attr), tip="Position of the optical reference point; "
                                  "units may be typed (e.g. 3 in, 12.5 cm)")
             e.committed.connect(lambda v, a=attr: self.win.set_component_attr(c.id, a, v, f"Move ({a})"))
@@ -428,24 +578,24 @@ class PropertiesPanel(QScrollArea):
         e.committed.connect(lambda v: self.win.set_component_attr(c.id, "angle", ((v + 180) % 360) - 180, "Rotate"))
         self.fields["angle"] = (e, "angle")
         f.addRow("Angle", e)
-        row = QHBoxLayout()
-        for txt, val, ab in (("0°", 0, True), ("45°", 45, True), ("90°", 90, True), ("−45°", -45, True),
-                             ("+90°", 90, False), ("180°", 180, False)):
-            b = QPushButton(txt)
-            b.setMaximumWidth(44)
-            b.setToolTip("Set angle" if ab else "Rotate by")
+        row = QGridLayout()
+        row.setSpacing(3)
+        for i, (txt, val, ab) in enumerate((("0°", 0, True), ("45°", 45, True), ("90°", 90, True),
+                                            ("−45°", -45, True), ("+90°", 90, False), ("+180°", 180, False))):
+            b = QToolButton()
+            b.setText(txt)
+            b.setProperty("role", "chip")
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.setToolTip(f"Set the angle to {txt}" if ab else f"Rotate by {txt}")
             b.clicked.connect(lambda _=False, v=val, a=ab: self.win.rotate_selection(v, absolute=a))
-            row.addWidget(b)
+            row.addWidget(b, i // 3, i % 3)
         f.addRow("", row)
-        mo = c.effective_mount_offset()
-        mp = c.mount_point()
         self.mount_label = QLabel()
-        self.mount_label.setText(f"offset ({self.win.fmt(mo[0])}, {self.win.fmt(mo[1])}) → at "
-                                 f"({self.win.fmt(mp[0])}, {self.win.fmt(mp[1])})")
+        self.mount_label.setProperty("role", "secondary")
         self.mount_label.setToolTip("Mechanical mount point (blue cross when selected). Table-hole snapping uses this "
                                     "point by default; the optical reference point (red circle) defines the optics.")
         self.mount_label.setWordWrap(True)
-        f.addRow("Mount point", self.mount_label)
+        f.addRow("Mount", self.mount_label)
         layer = QComboBox()
         for l in self.win.scene_model.layers:
             if l.id in ("table", "rays", "gaussian", "measure"):
@@ -454,49 +604,58 @@ class PropertiesPanel(QScrollArea):
         layer.setCurrentIndex(max(0, layer.findData(c.layer)))
         layer.currentIndexChanged.connect(lambda i: self.win.set_component_attr(c.id, "layer", layer.itemData(i), "Layer"))
         f.addRow("Layer", layer)
-        row = QHBoxLayout()
-        for attr, label, tip in (("simulate", "Simulate", "Include in ray tracing (independent of visibility)"),
-                                 ("locked", "Locked", "Prevent moving / editing on the canvas"),
-                                 ("visible", "Visible", "Hidden components are still simulated unless 'Simulate' is off"),
-                                 ("show_label", "Label", "Show the name label")):
+        grid = QGridLayout()
+        grid.setSpacing(2)
+        for i, (attr, label, tip) in enumerate((
+                ("simulate", "Simulate", "Include in ray tracing (independent of visibility)"),
+                ("locked", "Locked", "Prevent moving / editing on the canvas"),
+                ("visible", "Visible", "Hidden components are still simulated unless 'Simulate' is off"),
+                ("show_label", "Label", "Show the name label"))):
             cb = QCheckBox(label)
             cb.setChecked(getattr(c, attr))
             cb.setToolTip(tip)
             cb.toggled.connect(lambda v, a=attr: self.win.set_component_attr(c.id, a, bool(v), a.capitalize()))
-            row.addWidget(cb)
-        f.addRow(row)
-        outer.addWidget(gb)
+            grid.addWidget(cb, i // 2, i % 2)
+        f.addRow(grid)
+        lay.addWidget(Section(self.win, "Placement", body))
+        self.refresh_values()
 
         groups: dict[str, list] = {}
         for pd in ct.params:
             groups.setdefault(pd.group, []).append(pd)
         for gname, pds in groups.items():
-            gb = QGroupBox(gname)
-            f = QFormLayout(gb)
+            body, f = _form()
             for pd in pds:
                 val = c.p(pd.key)
                 wdg = self._param_widget(c, pd, val)
                 lab = QLabel(pd.label)
+                lab.setWordWrap(True)
                 if pd.tooltip:
                     lab.setToolTip(pd.tooltip)
                     wdg.setToolTip(pd.tooltip)
                 f.addRow(lab, wdg)
-            outer.addWidget(gb)
+            lay.addWidget(Section(self.win, gname, body))
 
-        gb = QGroupBox("Beam at this component (last simulation)")
-        v = QVBoxLayout(gb)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(2, 2, 2, 8)
         self.readout = QLabel()
         self.readout.setWordWrap(True)
+        self.readout.setTextFormat(Qt.RichText)
         self.readout.setTextInteractionFlags(Qt.TextSelectableByMouse)
         v.addWidget(self.readout)
-        outer.addWidget(gb)
+        lay.addWidget(Section(self.win, "Beam at this component", body))
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(2, 2, 2, 8)
         notes = QPlainTextEdit(c.notes)
         notes.setPlaceholderText("Notes (part number, coating, alignment remarks…)")
         notes.setMaximumHeight(70)
         notes.focusOutEvent = lambda ev, n=notes: (self.win.set_component_attr(c.id, "notes", n.toPlainText(), "Notes"),
                                                   QPlainTextEdit.focusOutEvent(n, ev))
-        outer.addWidget(notes)
-        outer.addStretch(1)
+        v.addWidget(notes)
+        lay.addWidget(Section(self.win, "Notes", body))
+        lay.addStretch(1)
         self.refresh_readouts()
 
     def _param_widget(self, c, pd, val):
@@ -529,12 +688,12 @@ class PropertiesPanel(QScrollArea):
         for attr in ("x", "y", "angle"):
             if attr in self.fields:
                 self.fields[attr][0].set_value(getattr(c, attr))
-        if hasattr(self, "mount_label") and self.mount_label is not None:
+        if self.mount_label is not None:
             try:
                 mp = c.mount_point()
                 mo = c.effective_mount_offset()
-                self.mount_label.setText(f"offset ({self.win.fmt(mo[0])}, {self.win.fmt(mo[1])}) → at "
-                                         f"({self.win.fmt(mp[0])}, {self.win.fmt(mp[1])})")
+                self.mount_label.setText(f"at ({self.win.fmt(mp[0])}, {self.win.fmt(mp[1])}) · offset "
+                                         f"({self.win.fmt(mo[0])}, {self.win.fmt(mo[1])})")
             except RuntimeError:
                 pass
 
@@ -546,43 +705,54 @@ class PropertiesPanel(QScrollArea):
         except RuntimeError:
             self.readout = None
             return
+        from . import theme
+        t = theme.tokens()
         res = self.win.result
         c = self.win.scene_model.get(self.cid)
         if res is None or c is None:
             self.readout.setText("—")
             return
-        lines = []
+
+        def row(k, v):
+            return (f"<tr><td style='color:{t.text2};padding:1px 10px 1px 0'>{k}</td>"
+                    f"<td style='padding:1px 0'>{v}</td></tr>")
+        blocks = []
         hits = [s for s in res.trace.segments if s.chief and s.end_comp == c.id]
         for s in hits[:4]:
-            th = math.degrees(s.end_theta)
-            ln = (f"λ = {s.wavelength * 1e9:.1f} nm, P = {s.power:.4g}, incidence {th:.2f}°, "
-                  f"offset from centre {self.win.fmt(s.end_h)}, path from source {self.win.fmt(s.cum_geom + s.length)}")
+            rows = [row("λ", f"{s.wavelength * 1e9:.1f} nm"), row("Power", f"{s.power:.4g}"),
+                    row("Incidence", f"{math.degrees(s.end_theta):.2f}°"),
+                    row("Offset from centre", self.win.fmt(s.end_h)),
+                    row("Path from source", self.win.fmt(s.cum_geom + s.length))]
             if res.gaussian is not None:
                 gs = res.gaussian.end_state(s)
                 if gs is not None:
-                    ln += (f"<br>&nbsp;&nbsp;w<sub>t</sub> = {auto_length(gs.wt)}, w<sub>s</sub> = {auto_length(gs.ws)}, "
-                           f"R<sub>t</sub> = {auto_length(gs.Rt)}")
-                    for k in ("clip_transmission",):
-                        v = s.end_info.get(k) if isinstance(s.end_info, dict) else None
-                        if v is not None:
-                            ln += f", clipping T = {v * 100:.2f} %"
-            lines.append(ln)
+                    rows.append(row("w<sub>t</sub> / w<sub>s</sub>", f"{auto_length(gs.wt)} / {auto_length(gs.ws)}"))
+                    rows.append(row("R<sub>t</sub>", auto_length(gs.Rt)))
+                    v = s.end_info.get("clip_transmission") if isinstance(s.end_info, dict) else None
+                    if v is not None:
+                        rows.append(row("Clipping T", f"{v * 100:.2f} %"))
+            blocks.append("<table cellspacing=0>" + "".join(rows) + "</table>")
         if not hits:
-            lines.append("No chief ray reaches this component." if c.simulate else "Excluded from simulation.")
+            blocks.append(f"<span style='color:{t.text2}'>" +
+                          ("No chief ray reaches this component." if c.simulate else "Excluded from simulation.") +
+                          "</span>")
+        extra = []
         if c.id in res.detectors:
             for d in res.detectors[c.id][:4]:
-                lines.append(f"Detector: P = {d['power']:.4g}" + (f", w = {auto_length(d['w_t'])}" if 'w_t' in d else ""))
+                extra.append(row("Detector power", f"{d['power']:.4g}" + (f", w = {auto_length(d['w_t'])}" if 'w_t' in d else "")))
         if c.id in res.fiber_coupling:
             for sid, d in res.fiber_coupling[c.id].items():
-                lines.append(f"Fibre coupling (mode overlap) η = {d['eta'] * 100:.2f} % — {d['note']}")
+                extra.append(row("Fibre coupling η", f"<b>{d['eta'] * 100:.2f} %</b> — {html.escape(str(d['note']))}"))
         if c.id in res.cavities:
             cav = res.cavities[c.id]
             if cav.get("error"):
-                lines.append(f"<span style='color:#c0392b'>{cav['error']}</span>")
+                extra.append(f"<tr><td colspan=2 style='color:{t.error}'>{html.escape(str(cav['error']))}</td></tr>")
             mm = res.mode_matching.get(c.id)
             if mm:
-                lines.append(f"Mode matching η = {mm['eta'] * 100:.2f} % (aligned {mm['eta_aligned'] * 100:.2f} %)")
-        self.readout.setText("<br>".join(lines))
+                extra.append(row("Mode matching η", f"<b>{mm['eta'] * 100:.2f} %</b> (aligned {mm['eta_aligned'] * 100:.2f} %)"))
+        if extra:
+            blocks.append("<table cellspacing=0>" + "".join(extra) + "</table>")
+        self.readout.setText(f"<hr style='border:0;color:{t.border}'>".join(blocks))
 
 
 # ---------------------------------------------------------------------------

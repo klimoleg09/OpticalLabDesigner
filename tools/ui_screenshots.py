@@ -90,14 +90,31 @@ def main() -> int:
 
     # 05 / 06 catalogue
     if want("05", "06"):
+        win.set_scene(win.default_scene(), None)
+        win.drawer.collapse()
         win.show_catalog()
         win.catalog.search.setText("100 mm achromat")
+        if hasattr(win.catalog, "btn_filters"):
+            win.catalog.btn_filters.setChecked(True)
         pump(20)
         shot("05", "catalogue_search")
+        if hasattr(win.catalog, "btn_filters"):
+            win.catalog.btn_filters.setChecked(False)
+        # 06: the doublet inserted into a real setup and selected (inspector shows the vendor-part card)
+        win.open_example("telescope")
+        win.drawer.collapse()
+        win.show_catalog()
+        win.catalog.search.setText("100 mm achromat")
         if hasattr(win.catalog, "select_part"):
             win.catalog.select_part("AC254-100-B")
+        comps = sorted(win.scene_model.components.values(), key=lambda c: c.x)
+        lenses = [c for c in comps if c.ctype.category == "Lenses"]
+        if lenses and comps[-1] is not lenses[-1]:     # free space between the last lens and the detector
+            win.add_catalog_part("AC254-100-B", ((lenses[-1].x + comps[-1].x) / 2, lenses[-1].y))
         else:
-            win.catalog.search.setText("AC254-100-B")
+            win.catalog.insert_current()
+        pump(10)
+        win.fit_setup(animate=False)
         pump(20)
         shot("06", "catalogue_achromat")
         win.catalog.search.clear()

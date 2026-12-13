@@ -79,6 +79,18 @@ def tokens() -> Tokens:
     return _current
 
 
+def qcolor(value: str):
+    """QColor from a token value; understands the CSS ``rgba(r,g,b,a)`` form used by translucent tokens."""
+    from PySide6.QtGui import QColor
+    v = value.strip()
+    if v.startswith("rgba("):
+        r, g, b, a = (float(x) for x in v[5:-1].split(","))
+        c = QColor(int(r), int(g), int(b))
+        c.setAlphaF(a)
+        return c
+    return QColor(v)
+
+
 def system_is_dark() -> bool:
     try:
         from PySide6.QtCore import Qt
