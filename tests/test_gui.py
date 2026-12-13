@@ -28,6 +28,8 @@ def win(qapp, tmp_path, monkeypatch):
     w.close()
     w.dispose()
     w.deleteLater()
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)   # processEvents() does not delete
     qapp.processEvents()
     import gc
     gc.collect()

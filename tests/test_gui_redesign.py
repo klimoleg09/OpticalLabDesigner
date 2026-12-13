@@ -29,6 +29,8 @@ def win(qapp, tmp_path, monkeypatch):
     w.close()
     w.dispose()
     w.deleteLater()
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)   # processEvents() does not delete
     qapp.processEvents()
     import gc
     gc.collect()
@@ -148,3 +150,192 @@ def test_export_dialog_builds_preview_and_keeps_selection(win, qapp):
     dlg.reject()
     qapp.processEvents()
     assert win.selected_ids() == [cid]
+
+
+# ---------------------------------------------------------------------------- theme
+
+def test_theme_switching_restyles_app_and_keeps_canvas_look(win, qapp):
+    from PySide6.QtGui import QPalette
+    from optlab.gui import theme
+    from optlab.gui.canvas import canvas_look
+    table_before = canvas_look(win.scene_model.table, False, False)
+    win.set_theme("dark")
+    qapp.processEvents()
+    assert theme.tokens().name == "dark"
+    assert qapp.palette().color(QPalette.Window).lightness() < 100
+    assert win.settings.value("theme") == "dark"
+    # the optical-table look is independent of the application theme
+    assert canvas_look(win.scene_model.table, False, False) == table_before
+    win.set_theme("light")
+    qapp.processEvents()
+    assert theme.tokens().name == "light"
+    assert qapp.palette().color(QPalette.Window).lightness() > 150
+
+
+# ---------------------------------------------------------------------------- panels and layout
+
+def test_drawer_collapse_and_reopen(win, qapp):
+    from optlab.gui.drawer import BAR_H
+    d = win.drawer
+    d.open("cavities")
+    qapp.processEvents()
+    assert d.is_open("cavities") and d.height() > BAR_H
+    d.collapse()
+    qapp.processEvents()
+    assert not d.expanded and d.height() == BAR_H
+    assert win.vsplit.sizes()[1] == BAR_H          # the canvas got the space back
+    d.toggle()
+    assert d.is_open("cavities")                    # reopens on the last page
+    d._tab_clicked("cavities")                      # clicking the active tab collapses
+    assert not d.expanded
+
+
+def test_canvas_only_mode_hides_and_restores_panels(win, qapp):
+    win.toggle_canvas_only(True)
+    qapp.processEvents()
+    assert not win.dock_library.isVisible() and not win.dock_props.isVisible() and not win.drawer.isVisible()
+    win.toggle_canvas_only(False)
+    qapp.processEvents()
+    assert win.dock_library.isVisible() and win.dock_props.isVisible() and win.drawer.isVisible()
+
+
+def test_panel_layout_persists_between_sessions(win, qapp):
+    from optlab.gui.main_window import MainWindow
+    win.dock_layers.hide()
+    win.drawer.open("detectors")
+    qapp.processEvents()
+    win.save_layout()
+    win.settings.sync()
+    w2 = MainWindow(restore_prompt=False)
+    w2.show()
+    for _ in range(5):
+        qapp.processEvents()
+    try:
+        assert not w2.dock_layers.isVisible()
+        assert w2.dock_props.isVisible() and w2.dock_library.isVisible()
+        assert w2.drawer.is_open("detectors")
+    finally:
+        w2.undo_stack.setClean()
+        w2.close()
+        w2.dispose()
+        w2.deleteLater()
+
+
+def test_inspector_sections_collapse_and_remember(win, qapp):
+    from optlab.gui.panels import Section
+    win.open_example("telescope")
+    lens = next(c for c in win.scene_model.components.values() if c.ctype.category == "Lenses")
+    win._select_ids([lens.id])
+    secs = {s.title: s for s in win.props.widget().findChildren(Section)}
+    assert {"Placement", "Beam at this component"} <= set(secs)
+    secs["Placement"].head.setChecked(False)
+    assert not secs["Placement"].body.isVisibleTo(win.props.widget())
+    win._select_ids([])
+    win._select_ids([lens.id])
+    secs = {s.title: s for s in win.props.widget().findChildren(Section)}
+    assert not secs["Placement"].head.isChecked()          # remembered
+    secs["Placement"].head.setChecked(True)
+    # the beam readout shows the traced beam at the lens
+    win.run_simulation()
+    win.props.refresh_readouts()
+    assert "Path from source" in win.props.readout.text()
+
+
+# ---------------------------------------------------------------------------- library gallery
+
+def test_gallery_search_finds_components_and_parts(win, qapp):
+    lib = win.library
+    lib.search.setText("mirror")
+    qapp.processEvents()
+    groups = {g.key: g for g in lib.gallery.groups}
+    from optlab.model.component import REGISTRY
+    names = [e.name.lower() for e in groups["results"].entries]
+    assert "plane mirror" in names and "concave mirror" in names
+    assert len(names) < len(REGISTRY) / 2               # a real filter, not the whole library
+    assert "positive thin lens" not in names
+    lib.search.setText("AC254-100-B")
+    qapp.processEvents()
+    groups = {g.key: g for g in lib.gallery.groups}
+    assert "parts" in groups and groups["parts"].entries[0].key == "AC254-100-B"
+    lib.search.clear()
+    qapp.processEvents()
+    keys = [g.key for g in lib.gallery.groups]
+    assert "results" not in keys and "Light sources" in keys and "Lenses" in keys   # full categorised view again
+
+
+def test_gallery_insert_and_favourite(win, qapp):
+    c = win.insert_entry("type", "thin_lens_pos", (0.3, 0.3))
+    assert c is not None and c.id in win.scene_model.components
+    win.toggle_favorite("type", "thin_lens_pos")
+    assert "thin_lens_pos" in win.favorites
+    win.library.refresh()
+    fav = next(g for g in win.library.gallery.groups if g.key == "favorites")
+    assert any(e.key == "thin_lens_pos" for e in fav.entries)
+    win.toggle_favorite("type", "thin_lens_pos")
+    assert "thin_lens_pos" not in win.favorites
+
+
+def test_drag_and_drop_part_onto_canvas(win, qapp):
+    from PySide6.QtCore import QByteArray, QMimeData, QPoint, QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+    from optlab.gui.canvas import MIME_PART
+    md = QMimeData()
+    md.setData(MIME_PART, QByteArray(b"LA1509"))
+    vp = win.view.viewport()
+    pos = QPointF(vp.width() / 2, vp.height() / 2)
+    n = len(win.scene_model.components)
+    ev = QDropEvent(pos, Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier)
+    win.view.dropEvent(ev)
+    qapp.processEvents()
+    assert len(win.scene_model.components) == n + 1
+    c = list(win.scene_model.components.values())[-1]
+    assert (c.catalog or {}).get("part") == "LA1509"
+    assert "LA1509" in win.recent_parts
+
+
+# ---------------------------------------------------------------------------- catalogue browser
+
+def test_catalogue_filters(win, qapp):
+    cat = win.catalog
+    win.show_catalog()
+    cat.search.setText("")
+    cat.diameter.setCurrentIndex(cat.diameter.findData(25.4))
+    parts = cat._filtered()
+    assert parts and all(abs(p.specs["diameter"] * 1e3 - 25.4) < 0.05 for p in parts)
+    cat.sign.setCurrentIndex(cat.sign.findData(-1))
+    assert all(p.specs["f"] < 0 for p in cat._filtered())
+    cat.reset_filters()
+    cat.wavelength.setValue(780)
+    cat.family.setCurrentIndex(cat.family.findData("flat_mirror"))
+    parts = cat._filtered()
+    assert parts and all(p.specs["band"][0] <= 780e-9 <= p.specs["band"][1] for p in parts)
+    cat.reset_filters()
+    cat.f_min.setValue(90)
+    cat.f_max.setValue(110)
+    assert all(90 <= abs(p.specs["f"]) * 1e3 <= 110 for p in cat._filtered())
+    assert cat.active_filter_count() == 2
+    cat.reset_filters()
+    assert cat.active_filter_count() == 0
+    n_all = cat.tree.topLevelItemCount()
+    cat.material.setCurrentIndex(cat.material.findData("N-BK7"))
+    assert 0 < cat.tree.topLevelItemCount() < n_all
+    cat.reset_filters()
+
+
+def test_catalogue_select_favourite_copy_and_preview(win, qapp):
+    cat = win.catalog
+    win.show_catalog()
+    cat.search.setText("100 mm achromat")
+    assert cat.select_part("AC254-100-B")
+    p = cat.current_part()
+    assert p.part_no == "AC254-100-B" and cat.preview.part is p or cat.preview.part.part_no == "AC254-100-B"
+    cat.toggle_favorite()
+    assert "AC254-100-B" in win.favorite_parts and cat.btn_fav.isChecked()
+    cat.copy_part_no()
+    assert qapp.clipboard().text() == "AC254-100-B"
+    cat.toggle_favorite()
+    assert "AC254-100-B" not in win.favorite_parts
+    # search text that matches nothing shows the explanation instead of an empty list
+    cat.search.setText("no such part zzz")
+    assert cat.tree.topLevelItemCount() == 0 and "No part found" in cat.details.toPlainText()
+    assert not cat.btn_insert.isEnabled()
