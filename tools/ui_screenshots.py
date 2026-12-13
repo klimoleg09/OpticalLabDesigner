@@ -32,6 +32,8 @@ def main() -> int:
     ap.add_argument("out", nargs="?", default=str(ROOT / "docs" / "screenshots" / "ui_redesign"))
     ap.add_argument("--prefix", default="after")
     ap.add_argument("--only", default="")
+    ap.add_argument("--theme", default="light", choices=("light", "dark"),
+                    help="theme for every shot except 01/02 (which always show both)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -42,6 +44,13 @@ def main() -> int:
     win.animations = False
     win.resize(1920, 1080)
     win.show()
+    win.set_theme(args.theme)
+    _open_example = win.open_example
+
+    def open_example(key):
+        win.undo_stack.setClean()      # shots modify scenes; never stop at the "discard changes?" prompt
+        _open_example(key)
+    win.open_example = open_example
 
     def pump(n=10):
         for _ in range(n):
@@ -71,7 +80,7 @@ def main() -> int:
         shot("01", "empty_light")
         win.set_theme("dark")
         shot("02", "empty_dark")
-        win.set_theme("light")
+        win.set_theme(args.theme)
 
     # 03 table with lenses and mirrors
     if want("03"):

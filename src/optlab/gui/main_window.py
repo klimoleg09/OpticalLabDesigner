@@ -216,7 +216,7 @@ class MainWindow(QMainWindow):
         hl.addWidget(self.vsplit, 1)
         self.setCentralWidget(central)
         self.drawer.add_page("plots", "Beam plots", self.plots)
-        self.drawer.add_page("cavities", "Mode matching", self.results.cav)
+        self.drawer.add_page("cavities", "Mode matching", self.results.cav_page)
         self.drawer.add_page("warnings", "Diagnostics", self.results.warn)
         self.drawer.add_page("detectors", "Detectors & fibres", self.results.det)
         self.drawer.add_page("constraints", "Constraints", self.results.con)

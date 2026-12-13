@@ -818,6 +818,11 @@ def _fmt_q(x):
     return auto_length(x)
 
 
+def _tok():
+    from . import theme
+    return theme.tokens()
+
+
 class ResultsPanel(QTabWidget):
     def __init__(self, win: "MainWindow"):
         super().__init__()
@@ -828,11 +833,13 @@ class ResultsPanel(QTabWidget):
         self.cav.anchorClicked.connect(self._link)
         self.det = QTextBrowser()
         self.con = QTextBrowser()
+        from .analysis_cards import CavityPage
         self.addTab(self.cav, "Resonators && mode matching")
         self.addTab(self.warn, "Warnings")
         self.addTab(self.det, "Detectors && fibres")
         self.addTab(self.con, "Constraints")
         self._tabs = {"cavities": 0, "warnings": 1, "detectors": 2, "constraints": 3}
+        self.cav_page = CavityPage(win, self.cav)     # drawer page: summary cards + these detail tables
 
     def show_tab(self, key):
         self.setCurrentIndex(self._tabs.get(key, 0))
@@ -851,6 +858,7 @@ class ResultsPanel(QTabWidget):
         ws = res.warnings
         self.warn.setHtml("<ul>" + "".join(f"<li>{w}</li>" for w in ws) + "</ul>" if ws else "<p>No warnings.</p>")
         self.cav.setHtml(self._cavity_html(res))
+        self.cav_page.refresh(res)
         self.det.setHtml(self._detector_html(res))
         self.con.setHtml(self._constraint_html())
 
@@ -865,10 +873,10 @@ class ResultsPanel(QTabWidget):
             h += f"<h3>{cav.get('name', cid)}</h3>"
             summ = cav.get("summary")
             if summ is None:
-                h += f"<p style='color:#c0392b'>{cav.get('error', 'no result')}</p>"
+                h += f"<p style='color:{_tok().error}'>{cav.get('error', 'no result')}</p>"
                 continue
             if not cav.get("stable"):
-                h += ("<p style='color:#c0392b'><b>Unstable resonator</b> – no Gaussian eigenmode exists "
+                h += (f"<p style='color:{_tok().error}'><b>Unstable resonator</b> – no Gaussian eigenmode exists "
                       "(|m| ≥ 1 in at least one plane).</p>")
             h += "<table cellspacing=4><tr><th></th><th>tangential (table)</th><th>sagittal (vertical)</th></tr>"
 
@@ -903,7 +911,7 @@ class ResultsPanel(QTabWidget):
                                  "tangential mode orders; the mode spacing shown does not include it.")
                 if any(e.kind == "space" and e.n != 1.0 for e in reso.elements):
                     notes.append("Intracavity medium: mirrors are treated as reflecting inside that medium.")
-            h += "<p style='color:gray'>" + " ".join(notes) + "</p>"
+            h += f"<p style='color:{_tok().text2}'>" + " ".join(notes) + "</p>"
             mm = res.mode_matching.get(cid)
             if mm:
                 h += "<h4>Mode matching of the incoming beam (spatial overlap)</h4>"
@@ -917,7 +925,7 @@ class ResultsPanel(QTabWidget):
                           f"<td>{_fmt_q(mm['s'][ki])}</td><td>{_fmt_q(mm['s'][kc])}</td></tr>")
                 h += (f"<tr><td>1-D overlap</td><td colspan=2>{mm['t']['eta_1d'] * 100:.3f} %</td>"
                       f"<td colspan=2>{mm['s']['eta_1d'] * 100:.3f} %</td></tr></table>")
-                h += "<p style='color:gray'>Assumptions: " + " ".join(mm.get("assumptions", [])) + "</p>"
+                h += f"<p style='color:{_tok().text2}'>Assumptions: " + " ".join(mm.get("assumptions", [])) + "</p>"
                 h += f"<p><a href='opt:{cid}'>Optimise mode matching…</a></p>"
             elif res.gaussian is None:
                 h += ("<p>Mode matching needs Gaussian propagation of the input beam: "
@@ -959,7 +967,7 @@ class ResultsPanel(QTabWidget):
             except Exception:
                 cur = None
             ok = cur is not None and abs(cur - k.target) < 1e-7
-            col = "#27ae60" if ok else "#c0392b"
+            col = _tok().success if ok else _tok().error
             h += (f"<tr><td>{a.name if a else '?'}</td><td>{b.name if b else '?'}</td><td>{K.MODE_LABELS[k.mode]}</td>"
                   f"<td>{self.win.fmt(k.target)}</td><td style='color:{col}'>{self.win.fmt(cur) if cur is not None else 'unresolved'}</td>"
                   f"<td>{'yes' if k.locked else 'no'}</td></tr>")
