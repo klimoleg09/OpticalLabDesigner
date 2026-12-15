@@ -18,6 +18,8 @@ from ..units import LENGTH_LABELS, LENGTH_UNITS, auto_length
 from .canvas import MIME_COMPONENT, MIME_TEMPLATE
 from .symbols import paint_icon
 from .widgets import ValueEdit, fmt_value
+from .placement import LensGapFields
+from ..model.lens_placement import lens_routes
 
 if TYPE_CHECKING:  # pragma: no cover
     from .main_window import MainWindow
@@ -361,6 +363,7 @@ class PropertiesPanel(QScrollArea):
         self.fields = {}
         self.readout = None
         self.mount_label = None
+        self.lens_gaps = None
         w = QWidget()
         w.setProperty("role", "panel")
         self.setWidget(w)
@@ -620,6 +623,9 @@ class PropertiesPanel(QScrollArea):
             cb.toggled.connect(lambda v, a=attr: self.win.set_component_attr(c.id, a, bool(v), a.capitalize()))
             grid.addWidget(cb, i // 2, i % 2)
         f.addRow(grid)
+        if ct.category == "Lenses":
+            self.lens_gaps = LensGapFields(self.win, [])
+            f.addRow(self.lens_gaps)
         lay.addWidget(Section(self.win, "Placement", body))
         self.refresh_values()
 
@@ -701,6 +707,9 @@ class PropertiesPanel(QScrollArea):
                 pass
 
     def refresh_readouts(self):
+        if self.lens_gaps is not None and self.cid:
+            res = self.win.result
+            self.lens_gaps.set_routes(lens_routes(self.win.scene_model, res.trace, self.cid) if res else [])
         if self.readout is None or not self.cid:
             return
         try:
@@ -722,7 +731,8 @@ class PropertiesPanel(QScrollArea):
         blocks = []
         hits = [s for s in res.trace.segments if s.chief and s.end_comp == c.id]
         for s in hits[:4]:
-            rows = [row("λ", f"{s.wavelength * 1e9:.1f} nm"), row("Power", f"{s.power:.4g}"),
+            power = res.gaussian.power_at(s) if res.gaussian is not None else s.power
+            rows = [row("λ", f"{s.wavelength * 1e9:.1f} nm"), row("Power", f"{power:.4g}"),
                     row("Incidence", f"{math.degrees(s.end_theta):.2f}°"),
                     row("Offset from centre", self.win.fmt(s.end_h)),
                     row("Path from source", self.win.fmt(s.cum_geom + s.length))]
@@ -731,7 +741,7 @@ class PropertiesPanel(QScrollArea):
                 if gs is not None:
                     rows.append(row("w<sub>t</sub> / w<sub>s</sub>", f"{auto_length(gs.wt)} / {auto_length(gs.ws)}"))
                     rows.append(row("R<sub>t</sub>", auto_length(gs.Rt)))
-                    v = s.end_info.get("clip_transmission") if isinstance(s.end_info, dict) else None
+                    v = res.gaussian.notes.get(s.id, {}).get("clip_transmission")
                     if v is not None:
                         rows.append(row("Clipping T", f"{v * 100:.2f} %"))
             blocks.append("<table cellspacing=0>" + "".join(rows) + "</table>")
@@ -954,7 +964,8 @@ class ResultsPanel(QTabWidget):
             c = sc.get(cid)
             for sid, d in rows.items():
                 h += (f"<p><b>{c.name if c else cid}</b>: fibre mode overlap η = {d['eta'] * 100:.2f} % "
-                      f"(beam w_t {auto_length(d['w_t'])}, fibre mode radius {auto_length(d['w_fiber'])}). {d['note']}</p>")
+                      f"(beam w_t {auto_length(d['w_t'])}, fibre mode radius {auto_length(d['w_fiber'])}), "
+                      f"coupled P = {d['coupled_power']:.4g}. {d['note']}</p>")
         return h or "<p>No detector, screen, camera or fibre coupler is hit by a beam.</p>"
 
     def _constraint_html(self) -> str:

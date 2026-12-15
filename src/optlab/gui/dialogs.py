@@ -401,15 +401,17 @@ def export_simulation_data(win: "MainWindow", path: str | None = None) -> str | 
             wr = csv.writer(fh)
             wr.writerow(["segment", "source", "chief", "x0_m", "y0_m", "x1_m", "y1_m", "length_m", "n", "wavelength_m",
                          "power", "cum_geometric_m", "cum_optical_m", "end_event", "end_component", "w_t_start_m",
-                         "w_s_start_m"])
+                         "w_s_start_m", "gaussian_power"])
             for s in res.trace.segments:
-                wt = ws = ""
+                wt = ws = gaussian_power = ""
                 if res.gaussian is not None and s.id in res.gaussian.start:
                     st = res.gaussian.start[s.id]
                     wt, ws = f"{st.wt:.9g}", f"{st.ws:.9g}"
+                    gaussian_power = f"{res.gaussian.power_at(s):.9g}"
                 wr.writerow([s.id, s.source_id, int(s.chief), f"{s.p0[0]:.9g}", f"{s.p0[1]:.9g}", f"{s.p1[0]:.9g}",
                              f"{s.p1[1]:.9g}", f"{s.length:.9g}", f"{s.n:.6f}", f"{s.wavelength:.6e}", f"{s.power:.6g}",
-                             f"{s.cum_geom:.9g}", f"{s.cum_opt:.9g}", s.end_event, s.end_comp or "", wt, ws])
+                             f"{s.cum_geom:.9g}", f"{s.cum_opt:.9g}", s.end_event, s.end_comp or "", wt, ws,
+                             gaussian_power])
     win.message(f"Exported {path}")
     return path
 
@@ -702,6 +704,16 @@ class SimSettingsDialog(QDialog):
         self.rlabels = QCheckBox("Show curvature radii in labels")
         self.rlabels.setChecked(s.show_radius_labels)
         f.addRow(self.rlabels)
+        self.physics_options = {}
+        for key, label in (
+            ("aperture_power_loss", "Apply Gaussian aperture loss to power"),
+            ("fiber_angle_loss", "Include in-plane angular mismatch at fibres"),
+            ("useful_beams_only", "Idealise trace: remove unused back-reflections from calculations"),
+        ):
+            option = QCheckBox(label)
+            option.setChecked(getattr(s, key))
+            self.physics_options[key] = option
+            f.addRow(option)
         lay.addLayout(f)
         lay.addWidget(_form_buttons(self, "Apply"))
 
@@ -721,6 +733,8 @@ class SimSettingsDialog(QDialog):
         s.ir_color = self.colors["ir_color"]
         s.uv_color = self.colors["uv_color"]
         s.show_radius_labels = self.rlabels.isChecked()
+        for key, option in self.physics_options.items():
+            setattr(s, key, option.isChecked())
         self.win.refresh_labels()
         self.win.run_simulation()
         super().accept()

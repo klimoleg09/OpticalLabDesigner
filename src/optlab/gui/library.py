@@ -29,7 +29,7 @@ if TYPE_CHECKING:  # pragma: no cover
 # Display groups of the gallery (GUI only; the model categories are unchanged).
 GROUPS: list[tuple[str, list[str]]] = [
     ("Light sources", ["laser", "gaussian_source", "collimated_source", "diverging_source", "point_source",
-                       "fiber_output"]),
+                       "fiber_output", "fiber_collimator"]),
     ("Lenses", ["thin_lens_pos", "thin_lens_neg", "plano_convex", "plano_concave", "biconvex", "biconcave",
                 "achromat", "aspheric_lens", "thick_lens", "cylindrical_lens", "catalog_lens", "telescope",
                 "beam_expander", "objective"]),
@@ -38,10 +38,10 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("Beam splitters", ["plate_bs", "cube_bs", "pbs"]),
     ("Polarization optics", ["hwp", "qwp", "polarizer", "faraday", "isolator"]),
     ("Filters, windows & dispersive", ["nd_filter", "optical_filter", "window", "prism", "grating"]),
-    ("Apertures", ["iris", "aperture", "pinhole", "knife_edge"]),
+    ("Apertures", ["slit", "iris", "aperture", "pinhole", "knife_edge"]),
     ("Detectors", ["photodiode", "camera", "beam_profiler", "screen", "beam_dump"]),
-    ("Resonators", ["fabry_perot", "linear_cavity", "ring_cavity", "bowtie_cavity"]),
-    ("Optical fibres", ["fiber_coupler", "optical_fiber"]),
+    ("Resonators", ["fabry_perot", "linear_cavity", "ring_cavity", "bowtie_cavity", "folded_cavity"]),
+    ("Optical fibres", ["fiber_coupler", "fiber_collimator", "optical_fiber"]),
     ("Modulators & nonlinear", ["aom", "eom", "nonlinear_crystal"]),
     ("Mechanical", ["post", "post_holder", "mirror_mount", "lens_mount", "translation_stage", "rotation_stage",
                     "rail", "breadboard", "table_boundary", "enclosure", "vacuum_chamber"]),
@@ -422,7 +422,7 @@ def part_entry(win, part) -> Entry:
         sub = f"f {s['f'] * 1e3:g} mm"
     elif "roc" in s:
         sub = f"R {s['roc'] * 1e3:g} mm"
-    tip = (f"<b>{part.part_no}</b><br>{part.title}<br><span style='color:gray'>Thorlabs catalogue part with "
+    tip = (f"<b>{part.part_no}</b><br>{part.title}<br><span style='color:gray'>{part.vendor} catalogue part with "
            "datasheet geometry. Drag onto the table or double-click to insert.</span>")
     return Entry("part", part.part_no, part.part_no, sub, "full", tip, part.part_no in win.favorite_parts)
 
@@ -530,7 +530,7 @@ class GalleryPage(QWidget):
             m.addAction(icons.icon("star_on" if fav else "star", 16),
                         "Remove from favourites" if fav else "Add to favourites").triggered.connect(
                 lambda: self.win.toggle_favorite("part", e.key))
-            m.addAction(icons.icon("catalog", 16), "Show in Thorlabs catalogue").triggered.connect(
+            m.addAction(icons.icon("catalog", 16), "Show in vendor catalogue").triggered.connect(
                 lambda: self.win.show_catalog(e.key))
         m.exec(gpos)
 
@@ -559,7 +559,7 @@ class LibraryPanel(GalleryPage):
             except Exception:
                 parts = []
             if parts:
-                groups.append(Group("parts", "Thorlabs parts", [part_entry(win, p) for p in parts], collapsible=False))
+                groups.append(Group("parts", "Vendor parts", [part_entry(win, p) for p in parts], collapsible=False))
             groups.append(Group("assemblies", "Assemblies & templates", template_entries(win, q), collapsible=False))
         else:
             fav = [type_entry(win, t) for t in win.favorites if t in REGISTRY]
@@ -621,7 +621,7 @@ class MyPartsPanel(GalleryPage):
 
 
 class LeftSidebar(QWidget):
-    """Segmented sidebar: Components · Thorlabs · My parts."""
+    """Segmented sidebar: Components · Catalogue · My parts."""
 
     def __init__(self, win: "MainWindow", library: LibraryPanel, catalog: QWidget, mine: MyPartsPanel):
         super().__init__()
@@ -640,7 +640,7 @@ class LeftSidebar(QWidget):
         self.pages: dict[str, QWidget] = {}
         grp = QButtonGroup(self)
         for key, title, icon_name, w in (("components", "Components", "components", library),
-                                         ("thorlabs", "Thorlabs", "catalog", catalog),
+                                         ("thorlabs", "Catalogue", "catalog", catalog),
                                          ("mine", "My parts", "star", mine)):
             b = QToolButton()
             b.setText(title)

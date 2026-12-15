@@ -13,10 +13,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+                               QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from . import icons
-from .widgets import ValueEdit
+from .widgets import ValueEdit, fmt_value, parse_value
+from ..model.lens_placement import lens_move_plan, traced_lens_routes
 
 if TYPE_CHECKING:  # pragma: no cover
     from .main_window import MainWindow
@@ -135,6 +137,7 @@ class PlacementBar(QFrame):
         self.win.place_overlays()
         return True
 
+
     def sync(self):
         """Refresh the values after a move or a new simulation; hide if the component is gone."""
         if self.cid is None:
@@ -201,3 +204,129 @@ class PlacementBar(QFrame):
         fields[(i + (1 if nxt else -1)) % len(fields)].setFocus(Qt.TabFocusReason)
         fields[(i + (1 if nxt else -1)) % len(fields)].selectAll()
         return True
+
+class LensGapFields(QWidget):
+    """Apply two reference-plane gaps in a single undoable translation."""
+
+    def __init__(self, win: MainWindow, routes):
+        super().__init__()
+        self.win, self.routes = win, []
+        self.scene_model = win.scene_model
+        self.unit = self.scene_model.view.units
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 0)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.branch = QComboBox()
+        form.addRow("Traced route", self.branch)
+        self.before = QLineEdit()
+        self.after = QLineEdit()
+        form.addRow(f"Previous optic → lens [{self.unit}]", self.before)
+        form.addRow(f"Lens → next optic [{self.unit}]", self.after)
+        for field in (self.before, self.after):
+            field.setToolTip("Distance along the ray between optical reference points. Type units such as mm or in.")
+        self.carry = QCheckBox("Move downstream optics together")
+        self.carry.setChecked(True)
+        layout.addWidget(self.carry)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.apply_button = QPushButton("Apply distances")
+        self.apply_button.clicked.connect(self.apply)
+        layout.addWidget(self.apply_button)
+        self.branch.currentIndexChanged.connect(self.load_route)
+        self.carry.toggled.connect(self.describe_tail)
+        self.set_routes(routes)
+
+    def set_routes(self, routes):
+        if self.routes == routes and self.branch.count():
+            if self.routes[self.branch.currentIndex()].gaps(self.scene_model) != self.original:
+                self.load_route()
+            return
+        current = self.route_key(self.routes[self.branch.currentIndex()]) if self.branch.currentIndex() >= 0 else None
+        self.routes = routes
+        self.branch.blockSignals(True)
+        self.branch.clear()
+        for i, route in enumerate(routes):
+            a, b = (self.scene_model.components[cid].name for cid in (route.previous, route.following))
+            self.branch.addItem(f"{a} → {b} ({route.wavelength * 1e9:g} nm)")
+            if self.route_key(route) == current:
+                self.branch.setCurrentIndex(i)
+        self.branch.blockSignals(False)
+        for widget in (self.branch, self.before, self.after, self.carry, self.apply_button):
+            widget.setEnabled(bool(routes))
+        if not routes:
+            self.before.clear()
+            self.after.clear()
+            self.status.setText("Trace a beam through this lens and both neighbours.")
+            return
+        self.load_route()
+
+    @staticmethod
+    def route_key(route):
+        return route.source, route.previous, route.following
+
+    def load_route(self):
+        route = self.routes[self.branch.currentIndex()]
+        self.original = route.gaps(self.scene_model)
+        self.initial_text = tuple(fmt_value("length", gap, self.unit, self.scene_model.view.decimals)
+                                  for gap in self.original)
+        self.before.setText(self.initial_text[0])
+        self.after.setText(self.initial_text[1])
+        self.describe_tail()
+
+    def describe_tail(self):
+        if self.branch.currentIndex() < 0:
+            return
+        route = self.routes[self.branch.currentIndex()]
+        if self.carry.isChecked():
+            self.status.setText(f"{len(route.downstream)} downstream optics · previous optic fixed")
+        else:
+            self.status.setText("Only the lens and its next optic will move.")
+
+    def apply(self):
+        if self.branch.currentIndex() < 0:
+            return False
+        route = self.routes[self.branch.currentIndex()]
+        try:
+            route = next((r for r in traced_lens_routes(self.scene_model, route.lens)
+                          if self.route_key(r) == self.route_key(route)), None)
+            if route is None:
+                raise ValueError("This route changed. Run the simulation and choose the route again.")
+            gaps = [old if edit.text() == initial else parse_value("length", edit.text(), self.unit)
+                    for edit, initial, old in zip((self.before, self.after), self.initial_text, self.original)]
+            positions = lens_move_plan(self.scene_model, route, *gaps, self.carry.isChecked())
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return False
+
+        def place():
+            for cid, pos in positions.items():
+                c = self.scene_model.components[cid]
+                c.x, c.y = pos
+
+        if positions:
+            def commit():
+                place()
+                return True
+            return bool(self.win.mutate("Set lens gaps", commit))
+        return True
+
+
+class LensGapsDialog(QDialog):
+    def __init__(self, win, routes):
+        super().__init__(win)
+        self.setWindowTitle("Lens spacing and downstream chain")
+        layout = QVBoxLayout(self)
+        self.gaps = LensGapFields(win, routes)
+        self.gaps.apply_button.hide()
+        layout.addWidget(self.gaps)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Apply distances")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def accept(self):
+        if self.gaps.apply():
+            super().accept()

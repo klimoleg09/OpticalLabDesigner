@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
+from scipy.integrate import quad
 
 from . import abcd
 from .geometry import Vec, add, dot, mul, reflect, rot90, sub, unit
@@ -288,7 +289,7 @@ class Stop(Element):
         h = self.h_of(hit.point)
         theta = math.acos(min(1.0, abs(dot(ray.d, self.axis))))
         if self.mode == "aperture":
-            if abs(h) <= 0.5 * self.clear:
+            if self.clear > 0 and abs(h) <= 0.5 * self.clear:
                 return Interaction([Out(ray.d, ray.power * self.T, "transmit")], "transmit", theta, h)
             return Interaction([], "block", theta, h)
         if self.mode == "knife":
@@ -299,15 +300,37 @@ class Stop(Element):
             return Interaction([], "detect", theta, h, {"power": ray.power})
         return Interaction([], "absorb", theta, h)
 
-    def gaussian_note(self, w_t, ray, hit):
+    def gaussian_note(self, w_t, ray, hit, w_s=None):
         h = self.h_of(hit.point)
         if self.mode == "aperture" and w_t > 0:
-            a = 0.5 * self.clear
+            a = 0.5 * max(0.0, min(self.clear, self.aperture))
+            cosine = abs(dot(ray.d, self.axis))
+            if a == 0 or cosine < 1e-12:
+                return {"clip_transmission": 0.0, "clip_model": "closed or grazing aperture"}
+            sigma = 0.5 * w_t / cosine
+            low, high = (-a - h) / sigma, (a - h) / sigma
             if self.circular:
-                T = 1.0 - math.exp(-2.0 * a * a / (w_t * w_t)) if abs(h) < 1e-12 else None
-                return {"clip_transmission": T, "clip_model": "circular aperture, centred Gaussian"}
-            T = 0.5 * (math.erf(math.sqrt(2) * (a - h) / w_t) + math.erf(math.sqrt(2) * (a + h) / w_t))
-            return {"clip_transmission": T, "clip_model": "1-D slit"}
+                sagittal = w_t if w_s is None else w_s
+                if h == 0 and math.isclose(2 * sigma, sagittal, rel_tol=1e-12):
+                    fraction = -math.expm1(-0.5 * (a / sigma)**2)
+                else:
+                    # Integrate the Gaussian over the circle in the aperture plane.
+                    def density(u):
+                        lateral = h + sigma * u
+                        half_height = math.sqrt(max(0.0, (a - lateral) * (a + lateral)))
+                        vertical = math.erf(math.sqrt(2.0) * half_height / sagittal)
+                        return math.exp(-0.5 * u * u) / math.sqrt(2.0 * math.pi) * vertical
+
+                    lo, hi = max(-10.0, low), min(10.0, high)
+                    fraction = quad(density, lo, hi, epsabs=1e-9)[0] if hi > lo else 0.0
+                model = "circular aperture"
+            else:
+                # Use the same tail on either side to avoid cancellation through narrow slits.
+                if high < 0:
+                    low, high = -high, -low
+                fraction = 0.5 * (math.erfc(low / math.sqrt(2.0)) - math.erfc(high / math.sqrt(2.0)))
+                model = "slit (open in sagittal plane)"
+            return {"clip_transmission": min(1.0, max(0.0, fraction)), "clip_model": model}
         if self.mode == "knife" and w_t > 0:
             T = 0.5 * math.erfc(math.sqrt(2) * (h - self.edge) / w_t)
             return {"clip_transmission": T, "clip_model": "knife edge (in-plane)"}

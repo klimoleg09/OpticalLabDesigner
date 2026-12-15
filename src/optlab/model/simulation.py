@@ -117,14 +117,59 @@ def simulate(scene: Scene, gaussian: bool | None = None, aux: bool | None = None
                        min_relative_power=scene.sim.min_relative_power, escape_length=escape_length(scene),
                        trace_aux=scene.sim.multi_ray if aux is None else aux)
     trace = Tracer(elements, st).trace(sources)
+    if scene.sim.useful_beams_only:
+        useful_beams_only(trace)
     do_g = scene.sim.gaussian if gaussian is None else gaussian
-    gres = propagate_gaussian(trace, sources) if do_g else None
+    gres = propagate_gaussian(trace, sources, apply_aperture_loss=scene.sim.aperture_power_loss) if do_g else None
     res = SimResult(trace, gres, sources, elements, warnings, overlays=overlays)
     res.build_warnings += spectral_warnings(scene, trace)
     analyse_cavities(scene, res)
-    analyse_fibers(res)
+    analyse_fibers(res, angle_loss=scene.sim.fiber_angle_loss)
     analyse_detectors(res)
     return res
+
+
+RETRO_TOLERANCE_DEG = 15.0   # a reflection turning the beam by > 165 deg counts as a back-reflection
+
+
+def useful_segment_mask(trace: TraceResult, tolerance_deg: float = RETRO_TOLERANCE_DEG) -> list[bool]:
+    """Keep forward paths and any back-reflection that ultimately reaches a detector."""
+    segs = trace.segments
+    cos_tol = math.cos(math.radians(tolerance_deg))
+    n = len(segs)
+    back = [False] * n
+    for s in segs:                       # parents always precede their children
+        if s.parent is not None:
+            p = segs[s.parent]
+            b = back[p.id]
+            if not b and s.start_kind in ("reflect", "split") and dot(s.d, p.d) < -cos_tol:
+                b = True
+            back[s.id] = b
+    useful = [s.end_event == "detect" for s in segs]
+    for s in reversed(segs):             # children carry larger ids
+        if useful[s.id] and s.parent is not None:
+            useful[s.parent] = True
+    return [not back[i] or useful[i] for i in range(n)]
+
+
+def useful_beams_only(trace: TraceResult, tolerance_deg: float = RETRO_TOLERANCE_DEG) -> TraceResult:
+    """Prune the physical trace for the opt-in idealisation, renumbering surviving segments."""
+    segs = trace.segments
+    keep = useful_segment_mask(trace, tolerance_deg)
+    new_id: dict[int, int] = {}
+    kept: list[Segment] = []
+    for s in segs:
+        if keep[s.id]:
+            new_id[s.id] = len(kept)
+            kept.append(s)
+    for s in kept:
+        s.id = new_id[s.id]
+        s.parent = None if s.parent is None else new_id[s.parent]
+        s.children = [new_id[k] for k in s.children if k in new_id]
+    trace.roots = {sid: [new_id[r] for r in rs if r in new_id] for sid, rs in trace.roots.items()}
+    trace.hidden_back_reflections += len(segs) - len(kept)
+    trace.segments = kept
+    return trace
 
 
 # ---------------------------------------------------------------------------
@@ -151,6 +196,8 @@ def cavity_resonator(c: Component, wavelength: float | None = None) -> Resonator
             radii.append(Rs[(i + 1) % n])
             rr.append(refl[(i + 1) % n])
         return ring_cavity(lengths, radii, aoi, wl, rr, float(c.p("extra_loss", 0.0)), c.name)
+    if c.type_id == "folded_cavity":
+        return C.folded_resonator(c, wl)
     raise ValueError(f"{c.type_id} is not a cavity")
 
 
@@ -254,7 +301,7 @@ def analyse_cavities(scene: Scene, res: SimResult) -> None:
         res.mode_matching[c.id] = rep
 
 
-def analyse_fibers(res: SimResult) -> None:
+def analyse_fibers(res: SimResult, angle_loss: bool = False) -> None:
     if res.gaussian is None:
         return
     for seg in res.trace.segments:
@@ -266,10 +313,20 @@ def analyse_fibers(res: SimResult) -> None:
             continue
         wf = 0.5 * el.mfd
         qf = complex(0.0, math.pi * wf * wf / gs.wavelength)
-        eta = overlap_1d(gs.qt, qf, gs.wavelength, dx=seg.end_h) * overlap_1d(gs.qs, qf, gs.wavelength)
-        res.fiber_coupling.setdefault(el.comp_id, {})[seg.source_id] = {
+        tilt = math.atan2(el.axis[0] * seg.d[1] - el.axis[1] * seg.d[0], dot(el.axis, seg.d))
+        eta = overlap_1d(gs.qt, qf, gs.wavelength, dx=seg.end_h,
+                         dtheta=tilt if angle_loss else 0.0) * overlap_1d(gs.qs, qf, gs.wavelength)
+        if angle_loss and dot(el.axis, seg.d) <= 0:
+            eta = 0.0
+        by_source = res.fiber_coupling.setdefault(el.comp_id, {})
+        coupled_power = eta * res.gaussian.power_at(seg)
+        if seg.source_id in by_source:
+            coupled_power += by_source[seg.source_id]["coupled_power"]
+        by_source[seg.source_id] = {
             "eta": eta, "w_t": gs.wt, "w_s": gs.ws, "w_fiber": wf, "offset": seg.end_h,
-            "note": "Gaussian overlap with a flat-phase fibre mode; angle mismatch not included."}
+            "coupled_power": coupled_power, "wavelength": gs.wavelength, "angle": tilt,
+            "note": ("Gaussian overlap includes in-plane angular mismatch." if angle_loss
+                     else "Gaussian overlap with a flat-phase fibre mode; angle mismatch disabled.")}
 
 
 def analyse_detectors(res: SimResult) -> None:
@@ -279,6 +336,7 @@ def analyse_detectors(res: SimResult) -> None:
         d = {"source": seg.source_id, "power": seg.power, "offset": seg.end_h, "chief": seg.chief,
              "wavelength": seg.wavelength}
         if res.gaussian and seg.chief:
+            d["power"] = res.gaussian.power_at(seg)
             gs = res.gaussian.end_state(seg)
             if gs is not None:
                 d.update({"w_t": gs.wt, "w_s": gs.ws, "R_t": gs.Rt})

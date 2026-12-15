@@ -112,6 +112,7 @@ class Component:
     # catalogue part this component was created from (vendor, part number, product
     # link, published specifications); None for generic components
     catalog: dict | None = None
+    internal_setup: dict | None = None
 
     # ---------- geometry helpers ----------
     @property
@@ -173,6 +174,7 @@ class Component:
             "mount_offset": None if self.mount_offset is None else list(self.mount_offset),
             "group": self.group, "z": self.z, "height": self.height, "notes": self.notes,
             "catalog": _encode_params(self.catalog) if self.catalog else None,
+            **({"internal_setup": copy.deepcopy(self.internal_setup)} if self.internal_setup is not None else {}),
         }
 
     @classmethod
@@ -186,7 +188,8 @@ class Component:
                 mount_offset=None if d.get("mount_offset") is None else tuple(d["mount_offset"]),  # type: ignore[arg-type]
                 group=d.get("group"), z=int(d.get("z", 0)), height=float(d.get("height", 0.075)),
                 notes=d.get("notes", ""),
-                catalog=_decode_params(d["catalog"]) if isinstance(d.get("catalog"), dict) else None)
+                catalog=_decode_params(d["catalog"]) if isinstance(d.get("catalog"), dict) else None,
+                internal_setup=copy.deepcopy(d["internal_setup"]) if isinstance(d.get("internal_setup"), dict) else None)
         return c
 
 

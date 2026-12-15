@@ -1,4 +1,4 @@
-"""Catalogue of real vendor parts (currently Thorlabs).
+"""Catalogue of real vendor parts.
 
 Data files ``data/<vendor>/*.txt`` hold the product tables transcribed from
 the vendor's family pages, unchanged except for formatting:
@@ -45,6 +45,8 @@ FAMILY_NAMES = {
     "achromat": "Achromatic doublet",
     "concave_mirror": "Concave mirror",
     "flat_mirror": "Flat mirror",
+    "mini_spectrometer": "Mini-spectrometer",
+    "pin_photodiode": "PIN photodiode",
 }
 
 
@@ -100,6 +102,12 @@ class Part:
         if s.get("band"):
             lo, hi = s["band"]
             rows.append(("Specified band", f"{lo * 1e9:g} – {hi * 1e9:g} nm"))
+        if "package_mm" in s:
+            rows.append(("Package dimensions", " × ".join(f"{d:g}" for d in s["package_mm"]) + " mm"))
+        if "resolution_nm" in s:
+            rows.append(("Typical spectral resolution (FWHM)", f"{s['resolution_nm']:g} nm"))
+        if "active_area" in s:
+            rows.append(("Photosensitive area", s["active_area"]))
         if s.get("reflectance") is not None:
             rows.append(("Reflectance used", f"{s['reflectance'] * 100:g} % (published average)"))
         if s.get("clear_aperture"):
@@ -114,6 +122,11 @@ class Part:
     def component(self) -> tuple[str, dict]:
         """(component type id, parameters) that simulate this part."""
         s = self.specs
+        if self.family == "mini_spectrometer":
+            width, depth, _ = s["package_mm"]
+            return "custom_mech", {"width": width * 1e-3, "depth": depth * 1e-3}
+        if self.family == "pin_photodiode":
+            return "photodiode", {"outer": s["active_width"]}
         if self.family in ("plano_convex", "plano_concave", "biconvex", "biconcave", "meniscus", "achromat"):
             p = {"R1": s["R1"], "R2": s["R2"], "R3": s.get("R3", math.inf), "tc1": s["tc1"],
                  "tc2": s.get("tc2", 0.0), "mat1": s["materials"][0],
@@ -341,6 +354,36 @@ def _title(prefix: str, s: dict, family: str) -> str:
 # public API
 # ----------------------------------------------------------------------
 
+def _hamamatsu_parts() -> list[Part]:
+    base = "https://www.hamamatsu.com/eu/en/product/optical-sensors/"
+    date = "2026-12-14"
+    parts = []
+    for model, low, high, resolution, dimensions in (
+        ("C16767MA", 190, 440, 5.5, (20.1, 12.5, 10.1)),
+        ("C12666MA", 340, 780, 12, (20.1, 12.5, 10.1)),
+        ("C12880MA", 340, 850, 12, (20.1, 12.5, 10.1)),
+        ("C11708MA", 640, 1050, 15, (27.6, 16.8, 13)),
+        ("C11482GA", 900, 1700, 5, (38.5, 106, 86)),
+    ):
+        url = f"{base}spectrometers/mini-spectrometer/{model}.html"
+        source = ("https://www.hamamatsu.com/content/dam/hamamatsu-photonics/sites/documents/"
+                  "99_SALES_LIBRARY/ssd/mini-spectro_kacc0002e.pdf")
+        specs = {"band": (low * 1e-9, high * 1e-9), "band_text": f"{low}–{high} nm",
+                 "resolution_nm": resolution, "package_mm": dimensions}
+        parts.append(Part("Hamamatsu", model, "mini_spectrometer", f"Mini-spectrometer {model}", url, source,
+                          date, specs, ["Mechanical housing with an editable internal setup."]))
+    for model, high, width, area in (
+        ("S1223", 1100, 2.4, "2.4 × 2.8 mm"),
+        ("S5971", 1060, 1.2, "Ø 1.2 mm"),
+    ):
+        url = f"{base}photodiodes/si-photodiodes/{model}.html"
+        specs = {"band": (320e-9, high * 1e-9), "band_text": f"320–{high} nm",
+                 "active_width": width * 1e-3, "active_area": area}
+        parts.append(Part("Hamamatsu", model, "pin_photodiode", f"Si PIN photodiode {model}", url, url, date,
+                          specs, ["Ideal detector using the published active width in the table plane."]))
+    return parts
+
+
 @lru_cache(maxsize=1)
 def _base_parts() -> tuple[Part, ...]:
     parts: list[Part] = []
@@ -348,7 +391,7 @@ def _base_parts() -> tuple[Part, ...]:
     for fn in sorted(os.listdir(root)):
         if fn.endswith(".txt"):
             parts.extend(_parse_file(os.path.join(root, fn), "Thorlabs"))
-    return tuple(parts)
+    return tuple(parts + _hamamatsu_parts())
 
 
 @lru_cache(maxsize=1)
@@ -392,17 +435,18 @@ def find(part_no: str) -> Part | None:
     return None
 
 
-def search(query: str, family: str | None = None, limit: int = 500) -> list[Part]:
+def search(query: str, family: str | None = None, limit: int = 500, *, vendor: str | None = None) -> list[Part]:
     """Part-number prefix matches first, then all words of the query in the description.
 
     Numbers in the query also match focal lengths (``f=100``, ``100 mm``)."""
     q = query.strip().lower()
-    parts = [p for p in _base_parts() if family is None or p.family == family]
+    parts = [p for p in _base_parts() if (family is None or p.family == family)
+             and (vendor is None or p.vendor == vendor)]
     if not q:
         return parts[:limit]
     exact = find(q)
     out: list[Part] = []
-    if exact is not None and (family is None or exact.family == family):
+    if exact is not None and (family is None or exact.family == family) and (vendor is None or exact.vendor == vendor):
         out.append(exact)
     pref = [p for p in parts if p.part_no.lower().startswith(q) and p not in out]
     out += sorted(pref, key=lambda p: p.part_no)

@@ -15,6 +15,11 @@ file format and migration, optimiser vs brute force, Monte Carlo seeding, causti
 frozen executable self-test. Thorlabs parts catalogue: 538 parts, datasheet EFL/BFL reproduced from the transcribed
 surfaces for all 422 lenses; Gaussian beam and real rays through cemented doublets; glass dispersion (30 glasses).
 
+**Folded cavity / OPO (branch `folded-opo-cavity`, not yet merged):** component type
+`folded_cavity` (flat IC, two curved fold mirrors, crystal, one or two end mirrors, optional
+eigenmode output beams); 14 tests against the thesis OPO model. Nonlinear conversion is not simulated.
+Also fixed: the scale bar left copies on the canvas while panning (full repaint on scroll).
+
 **Implemented, not separately validated:** optimiser/tolerance/knife-edge dialogs, plots panel, autosave/crash
 recovery, snapping details, ring-cavity mode spacing for odd mirror counts (π flip not included; stated in the UI),
 true-profile lens drawing of catalogue lenses, product-page links (open in the default browser).

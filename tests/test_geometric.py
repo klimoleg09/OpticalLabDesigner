@@ -169,3 +169,18 @@ def test_grating_equation():
     assert math.isclose(dt_out, dt_in + wl * G, abs_tol=1e-12)
     # near-Littrow: diffracted beam almost anti-parallel to the incident beam
     assert seg.d[0] < -0.99
+
+
+@pytest.mark.parametrize("rotation, sign", [(0, 1), (180, -1)])
+def test_transmission_grating_first_order_goes_forward_and_flips_with_orientation(rotation, sign):
+    wavelength = 1178e-9
+    source = make_component("collimated_source", 0.0, 0.0, wavelength=wavelength)
+    grating = make_component("grating", 0.1, 0.0, rotation, mode="Transmissive", grooves=300, orders="1:0.65")
+    beta = math.asin(wavelength * 300e3)
+    camera = make_component("camera", 0.1 + 0.1 * math.cos(beta), sign * 0.1 * math.sin(beta),
+                            sign * math.degrees(beta), outer=0.0128)
+    result = sim.simulate(scene_with(source, grating, camera))
+    diffracted, = [segment for segment in chief(result, source.id) if segment.start_comp == grating.id]
+    assert diffracted.d == pytest.approx((math.cos(beta), sign * math.sin(beta)))
+    assert diffracted.end_comp == camera.id
+    assert result.detectors[camera.id][0]["offset"] == pytest.approx(0.0, abs=1e-12)

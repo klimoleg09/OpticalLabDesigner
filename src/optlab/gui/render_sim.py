@@ -11,9 +11,16 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainterPath, QPen, QPolygonF
 
-from ..model.simulation import SimResult
+from ..model.simulation import SimResult, useful_segment_mask
 from ..units import wavelength_to_rgb
 from .symbols import MM
+
+
+def _visible_segments(res, sim):
+    segments = res.trace.segments
+    if not sim.hide_return_beams:
+        return segments
+    return [seg for seg, keep in zip(segments, useful_segment_mask(res.trace)) if keep]
 
 
 def _pt(p) -> QPointF:
@@ -31,7 +38,7 @@ def ray_batches(res: SimResult, sim, show_aux: bool) -> list:
     groups: dict[tuple, QPainterPath] = {}
     arrows: dict[tuple, QPainterPath] = {}
     pmax = max((s.power for s in res.sources), default=1.0) or 1.0
-    for seg in res.trace.segments:
+    for seg in _visible_segments(res, sim):
         if not seg.chief and not show_aux:
             continue
         col = beam_color(seg.wavelength, sim)
@@ -77,7 +84,7 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict, dark: bool = Fa
     grads = []
     groups: dict[int, QPainterPath] = {}
     edges: dict[int, QPainterPath] = {}
-    for seg in res.trace.segments:
+    for seg in _visible_segments(res, sim):
         if not seg.chief or seg.id not in res.gaussian.start:
             continue
         s, wt, ws = res.gaussian.sample(seg, 48)
@@ -131,7 +138,7 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict, dark: bool = Fa
     if sim.show_waists:
         from ..physics.raytrace import segment_waists
         wpath = QPainterPath()
-        for seg in res.trace.segments:
+        for seg in _visible_segments(res, sim):
             if not seg.chief:
                 continue
             for plane, p, w0 in segment_waists(res.gaussian, seg):
@@ -162,6 +169,8 @@ def gaussian_batches(res: SimResult, sim, cavity_overlays: dict, dark: bool = Fa
             if reso is None or not entry.get("stable"):
                 continue
             pts = ov.get("cavity_axis") or ov.get("ring")
+            if ov.get("ring_short") and reso.wavelength < ov.get("split_wl", 0.0):
+                pts = ov["ring_short"]     # folded cavity: short-wavelength end mirror closes the cavity
             if not pts:
                 continue
             plane = "s" if sim.gaussian_sagittal else "t"

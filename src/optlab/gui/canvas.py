@@ -199,6 +199,7 @@ class LabScene(QGraphicsScene):
         self.export_background: QColor | None = None   # None = transparent
         self.export_table = True
         self.export_label_scale = 1.0
+        self.navigation_preview = False
         self.setItemIndexMethod(QGraphicsScene.BspTreeIndex)
         self.setSceneRect(QRectF(-5e6, -5e6, 1e7, 1e7))  # effectively infinite (±5 km)
 
@@ -220,7 +221,15 @@ class LabScene(QGraphicsScene):
         lod = _px_per_unit(qp)
         if table_on:
             tr = QRectF(t.origin_x * MM, -(t.origin_y + t.height) * MM, t.width * MM, t.height * MM)
-            if t.style in ("optical_table", "breadboard", "dark"):
+            if self.navigation_preview and not self.export_mode and t.style in ("optical_table", "breadboard", "dark"):
+                qp.fillRect(tr, look.table)
+                if t.show_boundary:
+                    pen = QPen(look.table_edge)
+                    pen.setCosmetic(True)
+                    qp.setPen(pen)
+                    qp.setBrush(Qt.NoBrush)
+                    qp.drawRect(tr)
+            elif t.style in ("optical_table", "breadboard", "dark"):
                 self._draw_surface(qp, rect, tr, t, look, lod)
                 if t.show_holes:
                     self._draw_holes(qp, rect, tr, t, look, lod)
@@ -361,6 +370,10 @@ class ComponentItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
         self._syncing = False
         self._hover = False
+        self._preview_setup = None
+        self._preview_components = []
+        self._preview_rays = []
+        self._preview_bounds = QRectF()
         self.sync()
 
     @property
@@ -373,6 +386,9 @@ class ComponentItem(QGraphicsItem):
 
     def sync(self):
         c = self.comp
+        # The folded-cavity symbol already draws the live mirrors at their optical coordinates.
+        if c.type_id != "folded_cavity" and c.internal_setup != self._preview_setup:
+            self._sync_internal_preview(c.internal_setup)
         self._syncing = True
         self.prepareGeometryChange()
         self.setPos(to_scene(c.x, c.y))
@@ -385,6 +401,63 @@ class ComponentItem(QGraphicsItem):
         self.setOpacity(1.0 if c.simulate else 0.55)
         self._syncing = False
         self.update()
+
+    def _sync_internal_preview(self, setup):
+        from ..model.scene import Scene
+        from ..model.simulation import simulate
+        from .render_sim import beam_color
+
+        self._preview_setup = setup
+        self._preview_components = []
+        self._preview_rays = []
+        self._preview_bounds = QRectF()
+        if setup is None:
+            return
+        try:
+            scene = Scene.from_dict(setup)
+        except (KeyError, TypeError, ValueError):
+            return
+        for component in sorted(scene.components.values(), key=lambda c: c.z):
+            layer = scene.layer(component.layer)
+            if not component.visible or (layer is not None and not layer.visible):
+                continue
+            transform = QTransform()
+            transform.translate(component.x * MM, -component.y * MM)
+            transform.rotate(-component.angle)
+            self._preview_components.append((component, transform))
+            self._preview_bounds = self._preview_bounds.united(transform.mapRect(item_rect(component)))
+        if self._preview_bounds.isEmpty() or not scene.sim.rays:
+            return
+        try:
+            result = simulate(scene, gaussian=False, aux=False)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return
+        self._preview_rays = [(to_scene(*seg.p0), to_scene(*seg.p1), beam_color(seg.wavelength, scene.sim))
+                              for seg in result.trace.chief_segments()]
+
+    def _paint_internal_preview(self, qp: QPainter, style):
+        bounds = self._preview_bounds
+        outer = item_rect(self.comp)
+        margin = 0.06 * min(outer.width(), outer.height())
+        target = outer.adjusted(margin, margin, -margin, -margin)
+        if bounds.isEmpty() or target.isEmpty():
+            return
+        bounds = bounds.adjusted(-2, -2, 2, 2)
+        scale = min(target.width() / bounds.width(), target.height() / bounds.height())
+        qp.save()
+        qp.setClipRect(target)
+        qp.translate(target.center())
+        qp.scale(scale, scale)
+        qp.translate(-bounds.center())
+        for start, end, color in self._preview_rays:
+            qp.setPen(QPen(color, 0.7 / scale))
+            qp.drawLine(start, end)
+        for component, transform in self._preview_components:
+            qp.save()
+            qp.setWorldTransform(transform, True)
+            paint_component(qp, component, style, False)
+            qp.restore()
+        qp.restore()
 
     def _rep(self) -> str:
         return self.win.scene_model.view.representation
@@ -414,6 +487,8 @@ class ComponentItem(QGraphicsItem):
         st = Style(self.win.canvas_dark())
         rep = self._rep()
         paint_component(qp, c, st, rep == "schematic", laboratory=(rep == "laboratory"))
+        if not _is_minimap(widget):
+            self._paint_internal_preview(qp, st)
         if export or _is_minimap(widget):
             return
         k = 1.0 / _px_per_unit(qp)          # scene units per screen pixel (handles stay screen-sized)
@@ -482,6 +557,10 @@ class ComponentItem(QGraphicsItem):
         return super().itemChange(change, value)
 
     def mouseDoubleClickEvent(self, ev):
+        if ev.button() == Qt.LeftButton and self.win.has_internal_setup(self.comp):
+            ev.accept()
+            self.win.edit_internal_setup(self.cid)
+            return
         self.win.focus_properties()
         super().mouseDoubleClickEvent(ev)
 
@@ -492,8 +571,9 @@ class LabelItem(QGraphicsItem):
     In exports the label keeps the size it had on screen relative to the
     setup (``LabScene.export_label_scale``)."""
 
-    def __init__(self, text: str = ""):
+    def __init__(self, text: str = "", *, cid: str | None = None):
         super().__init__()
+        self.cid = cid
         self.lines: list[str] = []
         self.light = False
         self.wanted = True
@@ -659,6 +739,9 @@ class RaysItem(QGraphicsItem):
         return self._rect
 
     def paint(self, qp, option, widget=None):
+        scene = self.scene()
+        if self.kind == "gaussian" and scene is not None and scene.navigation_preview and not scene.export_mode:
+            return
         qp.setRenderHint(QPainter.Antialiasing, True)
         for poly, brush in self.gradients:
             qp.setPen(Qt.NoPen)
@@ -917,6 +1000,23 @@ class LabView(QGraphicsView):
     def focusNextPrevChild(self, nxt):
         return False      # Tab toggles the canvas-only mode instead of moving the focus
 
+    def scrollContentsBy(self, dx: int, dy: int):
+        if dx or dy:
+            self.win.begin_navigation()
+        # By default Qt pans with viewport().scroll(), which shifts the drawn pixels
+        # (the screen-space scale bar would leave copies behind) and also moves every
+        # child widget of the viewport (mini-map, zoom bar, badges would drift away
+        # from their corners).  In FullViewportUpdate mode Qt repaints instead of
+        # scrolling, so the mode is switched for the duration of the scroll only.
+        mode = self.viewportUpdateMode()
+        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        try:
+            super().scrollContentsBy(dx, dy)
+        finally:
+            self.setViewportUpdateMode(mode)
+        if dx or dy:
+            self.viewport().update()
+
     # ----- pan / tools -----
     def pan_pixels(self, dx: float, dy: float):
         """Move the view by (dx, dy) viewport pixels: positive dx shows what lies to the right."""
@@ -1090,7 +1190,7 @@ class LabView(QGraphicsView):
                 self.viewport().setCursor(Qt.OpenHandCursor if (self._space or self.tool == "pan") else Qt.ArrowCursor)
             else:
                 p = rp["origin"].toPoint()
-                self.win.show_context_menu(self.viewport().mapToGlobal(p), self.itemAt(p), self.mapToScene(p))
+                self.win.show_context_menu(self.viewport().mapToGlobal(p), self._context_item_at(p), self.mapToScene(p))
             ev.accept()
             return
         if self._panning and ev.button() in (Qt.MiddleButton, Qt.LeftButton):
@@ -1109,12 +1209,22 @@ class LabView(QGraphicsView):
         if ev.button() == Qt.LeftButton:
             self.win.end_drag()
 
+    def _context_item_at(self, pos):
+        for item in self.items(pos):
+            if isinstance(item, (LabelItem, RotationHandle)):
+                component = self.win.items.get(item.cid)
+                if component is not None:
+                    return component
+            elif isinstance(item, (ComponentItem, DimensionItem, TextItem)):
+                return item
+        return None
+
     def contextMenuEvent(self, ev):
         from PySide6.QtGui import QContextMenuEvent
         if ev.reason() == QContextMenuEvent.Mouse:
             ev.accept()          # the right-button release opens the menu, unless the button was dragged to pan
             return
-        item = self.itemAt(ev.pos())
+        item = self._context_item_at(ev.pos())
         self.win.show_context_menu(ev.globalPos(), item, self.mapToScene(ev.pos()))
 
     # ----- drag & drop from library -----
@@ -1349,7 +1459,10 @@ class Minimap(QGraphicsView):
     """Compact overview (bottom-right corner); hidden when the whole setup is in view."""
 
     def __init__(self, scene: LabScene, main: LabView, win: "MainWindow"):
-        super().__init__(scene)
+        super().__init__()
+        self._map_scene = QGraphicsScene(self)
+        self.setScene(self._map_scene)
+        self._source_scene = scene
         self.main = main
         self.win = win
         self.setInteractive(False)
@@ -1358,10 +1471,12 @@ class Minimap(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFixedSize(176, 112)
         self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
+        self.setCacheMode(QGraphicsView.CacheBackground)
         self.viewport().setProperty("minimap", True)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Mini-map: click or drag to move the view")
         self._bounds = QRectF(-100, -100, 1300, 1000)
+        self._content = None
         self.restyle()
 
     def restyle(self):
@@ -1369,29 +1484,57 @@ class Minimap(QGraphicsView):
         t = theme.tokens()
         self.setStyleSheet(f"QGraphicsView {{ border: 1px solid {t.border_strong}; border-radius: 4px; "
                            f"background: {t.panel}; }}")
+        self.invalidate_map()
+
+    def invalidate_map(self):
+        self._content = None
+        self.resetCachedContent()
 
     def content_rect(self) -> QRectF:
         """What must be in view for the mini-map to be unnecessary: the setup (or the table if empty)."""
-        r = self.win.setup_rect() if hasattr(self.win, "setup_rect") else None
-        if r is None:
-            r = self.win.table_rect() if self.win.scene_model.table.enabled else self._bounds
-        return r
+        if self._content is None:
+            r = self.win.setup_rect()
+            self._content = r if r is not None else (
+                self.win.table_rect() if self.win.scene_model.table.enabled else self._bounds
+            )
+        return self._content
 
     def refit(self, bounds: QRectF):
         self._bounds = bounds.adjusted(-0.05 * bounds.width(), -0.05 * bounds.height(),
                                        0.05 * bounds.width(), 0.05 * bounds.height())
+        self._map_scene.setSceneRect(self._bounds)
         self.fitInView(self._bounds, Qt.KeepAspectRatio)
+        self.invalidate_map()
         self.viewport().update()
 
     def drawBackground(self, qp, rect):
         # simplified: surround + table outline (no holes / textures)
-        look = self.scene().look()
+        look = self._source_scene.look()
         qp.fillRect(rect, look.surround)
         t = self.win.scene_model.table
-        if t.enabled:
+        if t.enabled and not self.win.layer_hidden("table"):
             qp.setPen(Qt.NoPen)
             qp.setBrush(look.table)
             qp.drawRect(self.win.table_rect())
+        result = self.win.result
+        if result is not None and self.win.scene_model.sim.rays and not self.win.layer_hidden("rays"):
+            path = QPainterPath()
+            for segment in result.trace.chief_segments():
+                if segment.end_event != "escape":
+                    path.moveTo(to_scene(*segment.p0))
+                    path.lineTo(to_scene(*segment.p1))
+            pen = QPen(QColor("#c87936"), 1.0)
+            pen.setCosmetic(True)
+            qp.setPen(pen)
+            qp.setBrush(Qt.NoBrush)
+            qp.drawPath(path)
+        pen = QPen(look.label, 3.0)
+        pen.setCosmetic(True)
+        pen.setCapStyle(Qt.RoundCap)
+        qp.setPen(pen)
+        for item in self.win.items.values():
+            if item.isVisible():
+                qp.drawPoint(item.scenePos())
 
     def drawForeground(self, qp, rect):
         vr = self.main.mapToScene(self.main.viewport().rect()).boundingRect()

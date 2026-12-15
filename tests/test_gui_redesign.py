@@ -484,3 +484,428 @@ def test_right_drag_pans_and_right_click_opens_context_menu(win, qapp, monkeypat
     # the keyboard menu key still works
     QApplication.sendEvent(v.viewport(), QContextMenuEvent(QContextMenuEvent.Keyboard, QPoint(10, 10), QPoint(10, 10)))
     assert len(calls) == 2
+
+def test_panning_repaints_whole_viewport_so_scale_bar_leaves_no_trail(win, qapp, monkeypatch):
+    """Regression: Qt scrolls by shifting the drawn pixels; the screen-space scale bar was shifted along
+    and left copies behind while panning. Every scroll must now schedule a full viewport repaint."""
+    v = win.view
+    vp = v.viewport()
+    calls = []
+    orig = vp.update
+    monkeypatch.setattr(vp, "update", lambda *a: (calls.append(a), orig(*a)))
+    v.pan_pixels(-37, 23)
+    assert calls and calls[-1] == ()          # whole viewport, not a region
+    calls.clear()
+    v.pan_pixels(0.2, 0.2)                    # sub-pixel step: no scroll, no extra repaint needed
+    assert not calls
+
+
+def test_overlays_stay_in_their_corners_while_panning(win, qapp):
+    """Regression: the mini-map, zoom bar and badges are children of the viewport; Qt's default
+    pixel-scroll moved them with the table.  They must keep their positions while panning."""
+    from PySide6.QtWidgets import QGraphicsView
+    v = win.view
+    win.place_overlays()
+    qapp.processEvents()
+    before = {w: w.pos() for w in (win.minimap, win.nav, win.badge)}
+    for _ in range(12):
+        v.pan_pixels(-29, 17)
+        qapp.processEvents()
+    v.horizontalScrollBar().setValue(v.horizontalScrollBar().value() + 80)   # mouse-wheel / middle-drag path
+    qapp.processEvents()
+    for w, p in before.items():
+        assert w.pos() == p, type(w).__name__
+    assert v.viewportUpdateMode() == QGraphicsView.SmartViewportUpdate   # mode restored after scrolling
+
+
+def test_useful_beams_toggle_changes_only_the_drawing(win, qapp):
+    from optlab.model.component import make_component
+    s = win.scene_model
+    s.add(make_component("collimated_source", 0.0, 0.0, 0.0, "src", wavelength=1064e-9, beam_diameter=1e-3))
+    s.add(make_component("plane_mirror", 0.3, 0.0, 180.0, "retro"))
+    win.run_simulation()
+    full = win.result
+    drawing = sum(path.elementCount() for path, _, _ in win.rays_item.batches)
+    win.a_useful.trigger()
+    qapp.processEvents()
+    assert s.sim.hide_return_beams is True
+    assert win.result is full
+    assert sum(path.elementCount() for path, _, _ in win.rays_item.batches) < drawing
+    win.a_useful.trigger()
+    assert s.sim.hide_return_beams is False and win.result is full
+    assert sum(path.elementCount() for path, _, _ in win.rays_item.batches) == drawing
+
+
+def test_toolbar_dropdown_actions_stay_plain_commands_in_the_menu_bar(win):
+    """Regression: the split buttons attached their menu to the shared QAction, so 'Export image…',
+    'Snapping', 'Fit setup', 'Rays' and 'Gaussian' turned into empty/self-referencing submenus in the
+    menu bar and in their own dropdowns, where they could no longer be clicked."""
+    from PySide6.QtWidgets import QToolButton
+    for a in (win.a_export, win.a_snap, win.a_fit, win.a_rays, win.a_gauss, win.a_drawer, win.a_table_btn):
+        assert a.menu() is None, a.text()
+        b = win.main_toolbar.widgetForAction(a)
+        assert isinstance(b, QToolButton) and b.menu() is not None and b.popupMode() == QToolButton.MenuButtonPopup
+
+
+def test_export_button_opens_dialog_and_writes_png(win, qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    from optlab.model.component import make_component
+    win.scene_model.add(make_component("collimated_source", 0.1, 0.2, 0.0, "src", wavelength=633e-9, beam_diameter=1e-3))
+    win.scene_model.add(make_component("plane_mirror", 0.3, 0.2, 135.0, "M"))
+    win.run_simulation()
+    out = tmp_path / "setup.png"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), "PNG (*.png)")))
+    seen = []
+
+    def fake_exec(dlg):
+        seen.append(type(dlg).__name__)
+        dlg.preset.setCurrentIndex(0)          # smallest preset keeps the test fast
+        dlg.accept()
+        return 1
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    b = win.main_toolbar.widgetForAction(win.a_export)
+    QTest.mouseClick(b, Qt.LeftButton, Qt.NoModifier, QPoint(8, b.height() // 2))   # main part of the split button
+    qapp.processEvents()
+    assert seen == ["ExportDialog"]
+    img = QImage(str(out))
+    assert out.exists() and not img.isNull() and img.width() > 100
+
+
+def test_backspace_deletes_selected_component_and_undo_restores_it(win, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    win.add_component_at("thin_lens_pos", (0.5, 0.3))
+    cid, = win.selected_ids()
+    view = _focus_view(win, qapp)
+    QTest.keyClick(view, Qt.Key_Backspace)
+    assert cid not in win.scene_model.components
+    win.undo_stack.undo()
+    assert cid in win.scene_model.components
+
+
+def test_right_click_hits_selected_component_under_beams(win, qapp, monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from optlab.gui.canvas import RaysItem
+
+    win.add_component_at("collimated_source", (0.35, 0.3))
+    win.add_component_at("thin_lens_pos", (0.5, 0.3))
+    cid, = win.selected_ids()
+    win.run_simulation()
+    view = _focus_view(win, qapp, 2.0)
+    component = win.items[cid]
+    point = view.mapFromScene(component.scenePos())
+    assert isinstance(view.itemAt(point), RaysItem)
+    calls = []
+    monkeypatch.setattr(win, "show_context_menu", lambda *args: calls.append(args))
+    pos = (point.x(), point.y())
+    _mouse(view, QEvent.MouseButtonPress, pos, Qt.RightButton, Qt.RightButton)
+    _mouse(view, QEvent.MouseButtonRelease, pos, Qt.RightButton, Qt.NoButton)
+    assert len(calls) == 1 and calls[0][1] is component
+    assert win.selected_ids() == [cid]
+
+
+def test_component_label_moves_away_from_vertical_beam(win, qapp):
+    from PySide6.QtCore import QRectF
+    from optlab.gui.canvas import to_scene
+
+    win.add_component_at("collimated_source", (0.5, 0.1))
+    source, = win.selected_ids()
+    win.scene_model.components[source].angle = 90.0
+    win.add_component_at("thin_lens_pos", (0.5, 0.4))
+    cid, = win.selected_ids()
+    win.scene_model.components[cid].angle = 90.0
+    win.full_sync()
+    win.run_simulation()
+    view = _focus_view(win, qapp, 2.0)
+    label = win.labels[cid]
+    assert label.isVisible()
+    label_rect = label.deviceTransform(view.viewportTransform()).mapRect(label.boundingRect())
+    beam_x = view.mapFromScene(to_scene(0.5, 0.4)).x()
+    assert not label_rect.intersects(QRectF(beam_x - 2, label_rect.y(), 4, label_rect.height()))
+
+
+def test_table_grows_around_footprint_with_undo(win):
+    table = win.scene_model.table
+    original = (table.origin_x, table.origin_y, table.width, table.height)
+    win.add_component_at("thin_lens_pos", (-0.08, table.height + 0.02))
+    cid, = win.selected_ids()
+    corners = win.scene_model.components[cid].world_corners()
+    assert all(table.origin_x <= x <= table.origin_x + table.width and
+               table.origin_y <= y <= table.origin_y + table.height for x, y in corners)
+    assert (original[0] - table.origin_x) % table.hole_spacing == pytest.approx(0)
+    grown = win.table_rect()
+    win.undo_stack.undo()
+    table = win.scene_model.table
+    assert (table.origin_x, table.origin_y, table.width, table.height) == original
+    win.undo_stack.redo()
+    assert win.table_rect() == grown
+
+
+def test_internal_setup_edit_and_project_roundtrip(win, qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from optlab.gui.main_window import MainWindow
+    from optlab.model import project_io
+    from optlab.model.scene import Scene
+
+    win.add_component_at("custom_mech", (0.4, 0.3), "Spectrometer")
+    path = tmp_path / "nested.olab"
+    win.path = str(path)
+    cid, = win.selected_ids()
+    component = win.scene_model.components[cid]
+    assert win.has_internal_setup(component)
+
+    def apply_edit(dialog):
+        editor = dialog.findChild(MainWindow)
+        assert editor is not None and not editor.autosave_timer.isActive()
+        editor.add_component_at("thin_lens_pos", (0.2, 0.3))
+        qapp.processEvents()
+        editor.a_save.trigger()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", apply_edit)
+    win.edit_internal_setup(cid)
+    assert [c.type_id for c, _ in win.items[cid]._preview_components] == ["thin_lens_pos"]
+    reopened = project_io.load(path)
+    stored = reopened.components[cid].internal_setup
+    assert [c.type_id for c in Scene.from_dict(stored).components.values()] == ["thin_lens_pos"]
+    win.undo_stack.undo()
+    assert win.scene_model.components[cid].internal_setup is None
+    assert not win.items[cid]._preview_components
+    win.set_scene(reopened, str(path))
+    assert [c.type_id for c, _ in win.items[cid]._preview_components] == ["thin_lens_pos"]
+
+
+def test_paste_action_uses_automatic_position(win, qapp, monkeypatch):
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtWidgets import QApplication
+
+    win.scene_model.snap.enabled = False
+    win.add_component_at("thin_lens_pos", (0.25, 0.30))
+    source_id, = win.selected_ids()
+    clipboard = QMimeData()
+    import json
+    from optlab.gui.main_window import CLIP_MIME
+    source = win.scene_model.components[source_id]
+    clipboard.setData(CLIP_MIME, json.dumps({"format": "optlab-clipboard",
+                                           "components": [source.to_dict()]}).encode())
+    monkeypatch.setattr(QApplication, "clipboard",
+                        staticmethod(lambda: type("Clipboard", (), {"mimeData": lambda self: clipboard})()))
+    win.a_paste.trigger()
+    pasted, = [c for c in win.scene_model.components.values() if c.id != source_id]
+    assert pasted.pos == pytest.approx((0.275, 0.275))
+
+
+def test_table_menu_state_is_shared_and_restored_by_undo(win):
+    table_menu = win.main_toolbar.widgetForAction(win.a_table_btn).menu()
+    assert win.a_grid in table_menu.actions() and win.a_grid in win.m_table_look.actions()
+    before = win.scene_model.table.show_grid
+    win.a_grid.trigger()
+    assert win.scene_model.table.show_grid != before
+    assert win.a_grid.isChecked() != before
+    win.undo_stack.undo()
+    assert win.scene_model.table.show_grid == before
+    assert win.a_grid.isChecked() == before
+
+
+def test_csv_exports_measured_gaussian_power_alongside_ray_power(win, tmp_path):
+    import csv
+    from optlab.gui.dialogs import export_simulation_data
+    from optlab.model.component import make_component
+
+    scene = win.scene_model
+    scene.sim.gaussian = True
+    scene.add(make_component("collimated_source", 0.1, 0.2, beam_diameter=0.002))
+    scene.add(make_component("slit", 0.2, 0.2, clear=0.001))
+    camera = scene.add(make_component("camera", 0.3, 0.2))
+    win.run_simulation()
+    path = tmp_path / "rays.csv"
+    export_simulation_data(win, str(path))
+    with path.open(newline="", encoding="utf-8") as file:
+        row, = [r for r in csv.DictReader(file) if r["end_component"] == camera.id]
+    assert float(row["power"]) == pytest.approx(1.0)
+    assert float(row["gaussian_power"]) == pytest.approx(win.result.detectors[camera.id][0]["power"])
+    assert float(row["gaussian_power"]) < 1
+
+
+def test_recovery_files_are_isolated_between_open_windows(win, qapp):
+    from optlab.gui.main_window import MainWindow
+
+    other = MainWindow(restore_prompt=False)
+    try:
+        for window in (win, other):
+            window.add_component_at("thin_lens_pos", (0.25, 0.30))
+            window.autosave()
+        own = win.autosave_dir / "autosave.olab"
+        second = other.autosave_dir / "autosave.olab"
+        assert own != second and own.exists() and second.exists()
+        other.undo_stack.setClean()
+        other.close()
+        qapp.processEvents()
+        assert own.exists() and not second.exists()
+    finally:
+        other.dispose()
+
+
+def test_optional_diagnostics_dialog_calculations(win, qapp):
+    from PySide6.QtWidgets import QPushButton
+    from optlab.gui.diagnostic_dialog import DiagnosticDialog
+
+    dialog = DiagnosticDialog(win)
+    assert dialog.tabs.count() == 6
+    for i in (0, 1, 2, 4):
+        page = dialog.tabs.widget(i)
+        calculate, = [b for b in page.findChildren(QPushButton) if b.text() == "Calculate"]
+        calculate.click()
+    qapp.processEvents()
+    dialog.close()
+
+
+def test_smooth_navigation_is_visual_and_restores_detail(win, qapp):
+    win.run_simulation()
+    full = win.result
+    win.set_smooth_navigation(True)
+    win.begin_navigation()
+    assert win.lab.navigation_preview
+    win.finish_navigation()
+    assert not win.lab.navigation_preview and win.result is full
+    win.set_smooth_navigation(False)
+    win.begin_navigation()
+    assert not win.lab.navigation_preview
+
+
+def test_minimap_caches_its_own_background(win):
+    from PySide6.QtWidgets import QGraphicsView
+
+    assert win.minimap.scene() is not win.lab
+    assert win.minimap.cacheMode() == QGraphicsView.CacheBackground
+    first = win.minimap.content_rect()
+    assert win.minimap.content_rect() is first
+    win.minimap.invalidate_map()
+    assert win.minimap.content_rect() == first
+
+
+def test_alignment_dialog_runs_worker_and_populates_power_table(win, qapp):
+    import math
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton, QTableWidget
+    from optlab.gui.diagnostic_dialog import DiagnosticDialog
+    from optlab.model.component import make_component
+
+    s = win.scene_model
+    s.add(make_component("collimated_source", 0.02, 0.2, wavelength=1178e-9))
+    s.add(make_component("grating", 0.1, 0.2, mode="Transmissive", grooves=300, orders="1:0.65"))
+    beta = math.asin(300e3 * 1178e-9)
+    s.add(make_component("camera", 0.1 + 0.12 * math.cos(beta), 0.2 + 0.12 * math.sin(beta),
+                         math.degrees(beta), outer=0.0128))
+    win.run_simulation()
+    dialog = DiagnosticDialog(win)
+
+    def button(tab, text):
+        result, = [b for b in dialog.tabs.widget(tab).findChildren(QPushButton) if b.text() == text]
+        return result
+
+    button(3, "Run scan").click()
+    for _ in range(80):
+        qapp.processEvents()
+        if dialog._scan_worker is None:
+            break
+        QTest.qWait(20)
+    if dialog._scan_worker is not None:
+        dialog._scan_worker.cancelled = True
+        dialog._scan_worker.wait(2000)
+        qapp.processEvents()
+    assert button(3, "Export scan CSV…").isEnabled()
+    button(5, "Recalculate full trace").click()
+    table = dialog.tabs.widget(5).findChild(QTableWidget)
+    assert table.rowCount() == 2
+    assert float(table.item(1, 4).text()) == pytest.approx(0.65)
+    dialog.close()
+
+
+def test_replace_selected_lens_via_catalogue_preserves_reference_and_undo(win, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from optlab.gui.catalog_panel import CatalogPanel
+    from optlab.model.scene import Dimension
+
+    win.scene_model.snap.enabled = False
+    lens = win.add_component_at("thin_lens_pos", (0.25, 0.30), name="L1")
+    lens.angle = 12.0
+    lens.mount_offset = (0.004, 0.0)
+    anchor = win.add_component_at("plane_mirror", (0.40, 0.30), select=False)
+    win.scene_model.dimensions.append(Dimension("distance", lens.id, anchor.id))
+    win._select_ids([lens.id])
+
+    def pick(dialog):
+        panel = dialog.findChild(CatalogPanel)
+        assert panel is not None
+        assert all(part.family != "flat_mirror" for part in panel._filtered())
+        assert panel.select_part("AC254-100-B")
+        panel.btn_insert.click()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", pick)
+    win.a_replace_lens.trigger()
+    changed = win.scene_model.components[lens.id]
+    assert changed.type_id == "catalog_lens" and changed.catalog["part"] == "AC254-100-B"
+    assert changed.pos == (0.25, 0.30)
+    assert changed.angle == 12.0 and changed.mount_offset == (0.004, 0.0)
+    assert win.scene_model.dimensions[0].a == lens.id
+    win.undo_stack.undo()
+    assert win.scene_model.components[lens.id].type_id == "thin_lens_pos"
+
+
+def test_lens_spacing_dialog_applies_two_gaps_in_one_undo_step(win, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from optlab.model.component import make_component
+
+    s = win.scene_model
+    s.add(make_component("collimated_source", 0.1, 0.2))
+    lens = s.add(make_component("thin_lens_pos", 0.25, 0.2))
+    mirror = s.add(make_component("plane_mirror", 0.4, 0.2, 135))
+    detector = s.add(make_component("camera", 0.4, 0.42, 90))
+    win.full_sync()
+    win._select_ids([lens.id])
+
+    def set_distances(dialog):
+        assert dialog.gaps.carry.isChecked()
+        dialog.gaps.before.setText("170 mm")
+        dialog.gaps.after.setText("180 mm")
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", set_distances)
+    before = win.undo_stack.count()
+    win.a_lens_gaps.trigger()
+    assert win.undo_stack.count() == before + 1
+    assert win.scene_model.components[mirror.id].pos == pytest.approx((0.45, 0.2))
+    assert win.scene_model.components[detector.id].pos == pytest.approx((0.45, 0.42))
+    win.undo_stack.undo()
+    assert win.scene_model.components[lens.id].pos == (0.25, 0.2)
+    assert win.scene_model.components[detector.id].pos == (0.4, 0.42)
+
+
+def test_lens_gap_controls_in_inspector_move_downstream_chain(win):
+    from optlab.model.component import make_component
+
+    s = win.scene_model
+    s.add(make_component("collimated_source", 0.1, 0.2, name="Input"))
+    lens = s.add(make_component("thin_lens_pos", 0.25, 0.2))
+    mirror = s.add(make_component("plane_mirror", 0.4, 0.2, 135, "Fold mirror"))
+    camera = s.add(make_component("camera", 0.4, 0.42, 90))
+    win.full_sync()
+    win._select_ids([lens.id])
+    win.props.refresh()
+    assert not win.props.lens_gaps.apply_button.isEnabled()
+    win.run_simulation()
+    gaps = win.props.lens_gaps
+    assert "Input → Fold mirror" in gaps.branch.currentText()
+    assert gaps.carry.isChecked()
+    gaps.before.setText("170 mm")
+    gaps.after.setText("180 mm")
+    gaps.apply_button.click()
+    assert s.components[mirror.id].pos == pytest.approx((0.45, 0.2))
+    assert s.components[camera.id].pos == pytest.approx((0.45, 0.42))

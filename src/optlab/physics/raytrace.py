@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .elements import Element, Hit, RayState, Source, Surface
+from .elements import Element, Hit, RayState, Source, Stop, Surface
 from .gaussian import BeamState, R_of, w_of, waist_of
 from .geometry import Vec, add, dot, mul
 
@@ -76,6 +76,7 @@ class TraceResult:
     warnings: list[str] = field(default_factory=list)
     elapsed: float = 0.0
     truncated: bool = False
+    hidden_back_reflections: int = 0   # segments removed by simulation.useful_beams_only()
 
     def chief_segments(self, source_id: str | None = None) -> list[Segment]:
         return [s for s in self.segments if s.chief and (source_id is None or s.source_id == source_id)]
@@ -262,6 +263,10 @@ class GaussianResult:
     start: dict[int, BeamState] = field(default_factory=dict)   # state at segment start (after interaction)
     warnings: list[str] = field(default_factory=list)
     notes: dict[int, dict] = field(default_factory=dict)        # per segment: info at its end element
+    aperture_throughput: dict[int, float] = field(default_factory=dict)
+
+    def power_at(self, seg: Segment) -> float:
+        return seg.power * self.aperture_throughput.get(seg.id, 1.0)
 
     def end_state(self, seg: Segment) -> BeamState | None:
         st = self.start.get(seg.id)
@@ -283,7 +288,7 @@ class GaussianResult:
         return s, wt, ws
 
 
-def propagate_gaussian(trace: TraceResult, sources: list[Source]) -> GaussianResult:
+def propagate_gaussian(trace: TraceResult, sources: list[Source], *, apply_aperture_loss: bool = True) -> GaussianResult:
     out = GaussianResult()
     by_id = {s.comp_id: s for s in sources}
     for sid, roots in trace.roots.items():
@@ -305,10 +310,15 @@ def propagate_gaussian(trace: TraceResult, sources: list[Source]) -> GaussianRes
             end = st.propagated(seg.length)
             note: dict = {"w_t": end.wt, "w_s": end.ws, "R_t": end.Rt, "R_s": end.Rs}
             el = seg.end_element
+            throughput = out.aperture_throughput.get(sid_, 1.0)
             if el is not None:
-                extra = el.gaussian_note(end.wt, RayState(seg.p1, seg.d, seg.n, seg.power, seg.wavelength),
-                                         Hit(seg.length, seg.p1, None))  # type: ignore[arg-type]
+                ray = RayState(seg.p1, seg.d, seg.n, seg.power, seg.wavelength)
+                hit = Hit(seg.length, seg.p1, None)  # type: ignore[arg-type]
+                extra = (el.gaussian_note(end.wt, ray, hit, w_s=end.ws) if isinstance(el, Stop)
+                         else el.gaussian_note(end.wt, ray, hit))
                 note.update(extra)
+                if apply_aperture_loss and isinstance(el, Stop) and el.mode == "aperture":
+                    throughput *= extra.get("clip_transmission", 1.0)
                 if extra.get("clip_transmission") is not None and extra["clip_transmission"] < 0.99:
                     out.warnings.append(f"{el.label or el.comp_id}: Gaussian clipping, transmitted fraction "
                                         f"{extra['clip_transmission'] * 100:.2f} % ({extra.get('clip_model', '')}).")
@@ -339,6 +349,7 @@ def propagate_gaussian(trace: TraceResult, sources: list[Source]) -> GaussianRes
                     out.warnings.append("Invalid Gaussian state (non-physical q) - propagation stopped on a branch.")
                     del out.start[k]
                     continue
+                out.aperture_throughput[k] = throughput
                 queue.append(k)
     return out
 

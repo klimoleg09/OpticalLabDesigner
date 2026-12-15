@@ -81,9 +81,13 @@ reports a conflict rather than ignoring a constraint (`model/constraints.py`).
   are transformed by the element matrices of the interaction that starts it.
 * Warnings are produced for
   * incidence angles above 100 mrad on curved surfaces (paraxial validity);
-  * clipping at apertures, irises, slits and knife edges (erf / circular
-    aperture models; the transmitted fraction is reported, the beam is not
-    reshaped);
+  * clipping at apertures, irises, slits and knife edges. For apertures and
+    irises the model integrates intensity over a circle. A slit integrates
+    intensity across its full in-plane width and is open in the sagittal
+    plane. In Gaussian mode this transmission attenuates the downstream
+    chief-ray detector power for branches that pass through the opening.
+    The Gaussian envelope still follows the ABCD model. Diffraction and
+    partial transmission with the chief ray blocked are outside this model.
   * beams that approach the clear aperture of thin elements.
 
 ## 4. Geometric ray tracing — `physics/raytrace.py`, `physics/elements.py`
@@ -107,6 +111,11 @@ reports a conflict rather than ignoring a constraint (`model/constraints.py`).
 * Multiple sources and wavelengths are traced independently. Sellmeier
   dispersion is used for N-BK7, fused silica, CaF₂, sapphire (ordinary ray)
   and N-SF11.
+* *Hide stray returns* (Rays menu or Ctrl+4) hides back-reflected branches that
+  do not reach a detector. This only filters the drawing. Diagnostics and data
+  exports still use the underlying trace. To prune those branches from the
+  physical calculations, turn on the separate idealisation in Simulation
+  settings. A back-reflection is a turn of more than 165°.
 
 ## 5. Resonators — `physics/resonator.py`
 
@@ -128,6 +137,21 @@ reports a conflict rather than ignoring a constraint (`model/constraints.py`).
   medium (`C = −2n/R`), spaces have `B = L/n`.
 * Ring and bow-tie geometries: angle of incidence from the polygon,
   `R cos θ` / `R / cos θ` astigmatism per curved mirror.
+* Folded standing-wave cavity / OPO (`folded_cavity`): flat input coupler →
+  curved M1 → optional crystal (index n, normal incidence, `B = L/n`, centred
+  between M1 and M2) → curved M2 → flat end mirror, and back. The fold
+  mirrors are passed twice per round trip (twice in the finesse); the fold
+  angle of incidence gives `R cos θ` / `R / cos θ`. X and Z folds have the
+  same matrices (drawing only). An optional second, short-wavelength end mirror
+  closes the cavity below a split wavelength (dichroic, e.g. the pump of an
+  OPO); the long end mirror is transparent below the split and the short one
+  above it. *Emit eigenmode output beams* places Gaussian sources equal to the
+  eigenmode arriving at the end mirror (a thin flat output coupler passes q
+  unchanged) at the listed wavelengths. Nonlinear conversion, phase matching
+  and output power are **not** simulated. Each emitted beam has the source id
+  `<cavity id>@<λ>nm`. With *crystal index in eigenmode* off, the crystal is
+  treated as air in both the eigenmode and the rays, which reproduces the
+  thesis model in `knife_edge_vs_simulation_full_system_F5.py`.
 
 ### Input-coupler substrate
 
@@ -231,9 +255,11 @@ mismatch is not included (stated in the results).
 
 * Interference, coherence and phase summation (Mach–Zehnder and Michelson
   layouts show beam paths only).
-* Diffraction beyond the grating equation and Gaussian beam propagation
-  (no Fresnel/Fraunhofer propagation, no aperture diffraction patterns;
-  clipping only reports the transmitted fraction).
+* Full coherent and diffractive propagation through a layout. The optional
+  diagnostics offer a stand-alone scalar Fraunhofer slit profile and a
+  two-mirror Fabry–Pérot response with a three-sideband PDH approximation
+  (carrier and first upper/lower sidebands). These do not replace the field
+  used by the geometrical trace or the detector models.
 * Nonlinear conversion (the nonlinear crystal is a refractive slab),
   acousto-optic diffraction efficiency (the AOM uses entered order
   efficiencies), electro-optic modulation (the EOM is a transparent element).

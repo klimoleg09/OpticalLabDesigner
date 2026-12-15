@@ -25,6 +25,12 @@ From source (project-local virtual environment, nothing installed system-wide):
 .\.venv\Scripts\python.exe -m optlab.gui.app --example full_table
 ```
 
+Open `.olab` files by double-click (current user, this checkout's `.venv`):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\register_file_association.ps1
+```
+
 Set up the environment from scratch:
 
 ```powershell
@@ -96,7 +102,9 @@ py -3.12 -m venv .venv
 * **Gaussian beams** (optional toolbar toggle): tangential and sagittal q
   propagation, M², astigmatism, waist markers, envelope and intensity display.
   Any visual exaggeration factor is clearly labelled on the canvas.
-* **Resonators**: linear, Fabry–Pérot, ring and bow-tie. Shows stability,
+* **Resonators**: linear, Fabry–Pérot, ring, bow-tie and folded (X/Z)
+  standing-wave cavities with a crystal, e.g. an OPO, optionally emitting their
+  eigenmode as output beams. Shows stability,
   eigenmode, waist, FSR, finesse, linewidth, Gouy phase and transverse mode
   spacing; unstable cavities are flagged.
 * **Mode matching**: spatial overlap η, including misalignment, with all

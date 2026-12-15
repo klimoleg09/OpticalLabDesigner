@@ -233,6 +233,55 @@ def ring_cavity(lengths: Sequence[float], radii: Sequence[float], aoi: Sequence[
     return Resonator(els, wavelength, name, extra_loss)
 
 
+def folded_cavity(d_in: float, d_curved: float, d_end: float, R_curved: float, fold_aoi: float, wavelength: float,
+                  crystal_length: float = 0.0, crystal_n: float = 1.0, refl_in: float | None = None,
+                  refl_curved: float | None = None, refl_end: float | None = None, extra_loss: float = 0.0,
+                  name: str = "folded cavity") -> Resonator:
+    """Folded standing-wave cavity with four mirrors (X- or Z-folded, e.g. an OPO):
+    flat input coupler IC -> curved M1 -> [crystal centred between M1 and M2] ->
+    curved M2 -> flat end mirror E, and back.  ``fold_aoi`` (rad) is the angle of
+    incidence on M1 and M2 (tangential R cos θ, sagittal R / cos θ).
+
+    Reference plane: HR surface of IC, beam travelling towards M1 (where an
+    input beam must match).  The crystal is a slab of index ``crystal_n`` at
+    normal incidence (reduced distance L/n); the fold mirrors are passed twice
+    per round trip, so their reflectivity enters the finesse twice.  The
+    element labelled ``"E"`` is the end mirror (see :func:`folded_output_q`).
+    """
+    if crystal_length < 0 or crystal_length >= d_curved:
+        raise ValueError("crystal length must lie between 0 and the curved-mirror separation")
+    a = 0.5 * (d_curved - crystal_length)
+    inner = [Element("space", d=a, label="M1->crystal")]
+    if crystal_length > 0:
+        inner.append(Element("space", d=crystal_length, n=crystal_n, label="crystal"))
+    inner.append(Element("space", d=a, label="crystal->M2"))
+    els: list[Element] = [Element("space", d=d_in, label="IC->M1"),
+                          Element("mirror", R=R_curved, theta=fold_aoi, reflectivity=refl_curved, label="M1")]
+    els += inner
+    els += [Element("mirror", R=R_curved, theta=fold_aoi, reflectivity=refl_curved, label="M2"),
+            Element("space", d=d_end, label="M2->E"),
+            Element("mirror", R=math.inf, reflectivity=refl_end, label="E"),
+            Element("space", d=d_end, label="E->M2"),
+            Element("mirror", R=R_curved, theta=fold_aoi, reflectivity=refl_curved, label="M2")]
+    els += [Element(e.kind, d=e.d, n=e.n, label=e.label) for e in reversed(inner)]
+    els += [Element("mirror", R=R_curved, theta=fold_aoi, reflectivity=refl_curved, label="M1"),
+            Element("space", d=d_in, label="M1->IC"),
+            Element("mirror", R=math.inf, reflectivity=refl_in, label="IC")]
+    return Resonator(els, wavelength, name, extra_loss)
+
+
+def folded_output_q(reso: Resonator, plane: str = "t", label: str = "E") -> complex:
+    """Eigenmode q arriving at the mirror labelled ``label`` (the end mirror of
+    :func:`folded_cavity`).  A thin flat output coupler passes it unchanged, so
+    this is also the q of the transmitted output beam at the mirror plane."""
+    q = reso.eigen_qh(plane)
+    for e in reso.elements:
+        if e.kind == "mirror" and e.label == label:
+            return q
+        q = abcd.q_transform(q, e.matrix(plane))
+    raise ValueError(f"no mirror labelled {label!r}")
+
+
 def bowtie_cavity(L_short: float, L_long: float, R_curved: float, fold_aoi: float, wavelength: float,
                   reflectivities: Sequence[float | None] | None = None, extra_loss: float = 0.0,
                   name: str = "bow-tie cavity") -> Resonator:

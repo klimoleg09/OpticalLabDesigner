@@ -231,6 +231,14 @@ def paint_grating(qp, c, st, schematic):
     h = visual_half_height(c, schematic)
     t = max(float(c.p("thickness", 0.006)) * MM, 3.0)
     qp.setPen(_pen(st.outline))
+    if c.p("mode") == "Transmissive":
+        qp.setBrush(glass_brush(-t, 0, st))
+        qp.drawRect(QRectF(-t, -h, t, 2 * h))
+        qp.setPen(_pen(st.accent, 0.45))
+        for i in range(1, 8):
+            y = -h + i * h / 4
+            qp.drawLine(QPointF(-0.3 * t, y), QPointF(0, y))
+        return
     qp.setBrush(QBrush(QColor("#c9b27c")))
     qp.drawRect(QRectF(-t, -h, t, 2 * h))
     p = QPainterPath()
@@ -430,7 +438,7 @@ def paint_component(qp: QPainter, c: Component, st: Style, schematic: bool = Tru
         art.paint_objective(qp, r, float(c.p("magnification", 20.0)))
     elif sym in ("iris", "aperture", "pinhole", "knife"):
         o = r.height() / 2
-        clear = float(c.p("clear", 0.0)) * MM / 2
+        clear = min(o, float(c.p("clear", 0.0)) * MM / 2)
         qp.setPen(_pen(st.outline, 0.35))
         qp.setBrush(QBrush(QColor("#2c3e50")))
         if sym == "knife":
@@ -558,6 +566,8 @@ def paint_cavity(qp, c, st, schematic, sym):
         pen.setStyle(Qt.DashLine)
         qp.setPen(pen)
         qp.drawLine(QPointF(0, 0), QPointF(L, 0))
+    elif sym == "cavity_folded":
+        paint_folded_cavity(qp, c, st)
     else:
         from ..model.components import ring_geometry
         pts = [QPointF(x * MM, -y * MM) for x, y in ring_geometry(c)]
@@ -584,6 +594,59 @@ def paint_cavity(qp, c, st, schematic, sym):
             qp.setPen(_pen(QColor("#c0392b"), 0.7))
             qp.drawLine(QPointF(0, -5), QPointF(0, 5))
             qp.restore()
+
+
+def paint_folded_cavity(qp, c, st):
+    """Folded standing-wave cavity: dashed axis, IC / fold / end mirrors and the crystal (local mm, y down)."""
+    from ..model.components import folded_geometry
+    g = folded_geometry(c.params)
+
+    def P(v):
+        return QPointF(v[0] * MM, -v[1] * MM)
+
+    x0, y0, x1, y1 = c.ctype.footprint(c.params)
+    qp.setPen(_pen(st.mech, 0.3))
+    qp.setBrush(QColor(120, 170, 230, 45))
+    qp.drawRoundedRect(QRectF(QPointF(x0 * MM, -y1 * MM), QPointF(x1 * MM, -y0 * MM)), 5, 5)
+    pen = _pen(st.mech, 0.25)
+    pen.setStyle(Qt.DashLine)
+    qp.setPen(pen)
+    path = [g["IC"], g["M1"], g["M2"], g["E"]]
+    for a, b in zip(path, path[1:]):
+        qp.drawLine(P(a), P(b))
+    Lc = float(c.p("crystal_length", 0.0))
+    if Lc > 0:
+        u = g["u1"]
+        h = max(0.5 * float(c.p("crystal_aperture", 2e-3)) * MM, 1.5)
+        qp.save()
+        qp.translate(P(g["crystal"]))
+        qp.rotate(math.degrees(math.atan2(-u[1], u[0])))
+        qp.setPen(_pen(st.outline, 0.3))
+        qp.setBrush(QColor(150, 170, 190, 200))
+        qp.drawRect(QRectF(-0.5 * Lc * MM, -h, Lc * MM, 2 * h))
+        qp.restore()
+    hd = 0.5 * float(c.p("diameter", 12.7e-3)) * MM
+    mirrors = [("IC", (1.0, 0.0), False), ("M1", (g["u1"][0] - 1.0, g["u1"][1]), True),
+               ("M2", (g["u2"][0] - g["u1"][0], g["u2"][1] - g["u1"][1]), True),
+               ("E", (-g["u2"][0], -g["u2"][1]), False)]
+    if "E_short" in g:
+        mirrors.append(("E_short", (-g["u2"][0], -g["u2"][1]), False))
+    for key, n, curved in mirrors:
+        qp.save()
+        qp.translate(P(g[key]))
+        qp.rotate(math.degrees(math.atan2(-n[1], n[0])))   # local +x = reflecting side
+        qp.setPen(_pen(st.outline, 0.35))
+        qp.setBrush(metal_brush(-hd, hd, st) if curved else glass_brush(-2, 0, st))
+        qp.drawRect(QRectF(-2.5, -hd, 2.5, 2 * hd))
+        qp.setPen(_pen(QColor("#2e86c1") if key == "E_short" else QColor("#c0392b"), 0.7))
+        if curved:
+            fr = QPainterPath()
+            fr.moveTo(0, -hd)
+            fr.quadTo(-0.6 * hd, 0, 0, hd)
+            qp.drawPath(fr)
+        else:
+            qp.drawLine(QPointF(0, -hd), QPointF(0, hd))
+        qp.restore()
 
 
 def paint_mechanical(qp, c, st, sym, r: QRectF):

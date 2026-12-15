@@ -192,7 +192,14 @@ def build_point(c: Component) -> BuildOutput:
 def build_fiber_out(c: Component) -> BuildOutput:
     wl = float(c.p("wavelength"))
     w0 = 0.5 * float(c.p("mfd"))
-    spec = GaussianSourceSpec(wl, w0, w0, 0.0, 0.0)
+    waist_position = 0.0
+    if c.type_id == "fiber_collimator":
+        f = float(c.p("focal_length"))
+        # Fibre tip sits one focal length behind the ideal thin lens.
+        q_in = complex(f, math.pi * w0**2 / wl)
+        q_out = 1 / (1 / q_in - 1 / f)
+        w0, waist_position = waist_of(q_out, wl)
+    spec = GaussianSourceSpec(wl, w0, w0, waist_position, waist_position)
     out = BuildOutput()
     out.sources.append(E.Source(c.id, c.to_world((0.0, 0.0)), waxis(c), wl, float(c.p("power", 1.0)), spec,
                                 _pol_jones(c), _aux_rays_gaussian(c, spec, int(c.p("n_rays", 7))), c.name))
@@ -260,6 +267,14 @@ register(ComponentType("fiber_output", "Fibre output", "Light sources", "full",
                                      ParamDef("na", "NA (info)", "float", 0.12, 0, 1, tooltip="Informational; the beam follows from the MFD.")],
                        rect(0.03, 0.012, -0.015), "fiber_out", build_fiber_out,
                        "Gaussian with waist w₀ = MFD/2 at the fibre tip.", "fiber fibre output collimator"))
+register(ComponentType("fiber_collimator", "Fibre collimator (emitter)", "Light sources", "full",
+                       SRC_COMMON + [
+                           P_len("mfd", "Fibre mode-field diameter", 6.2e-6, mn=1e-7, mx=1e-3, unit="um"),
+                           P_len("focal_length", "Collimating lens focal length", 0.011, mn=1e-4, mx=1.0),
+                       ],
+                       rect(0.03, 0.012, -0.015), "fiber_out", build_fiber_out,
+                       "Single-mode fibre at the focal plane of an ideal lens; emits at the lens plane.",
+                       "fiber fibre coupler collimator output laser source"))
 register(ComponentType("custom_source", "Custom beam (w, R)", "Light sources", "full",
                        SRC_COMMON + [P_len("w", "Beam radius w at output", 1e-3, "", 1e-7, 1.0, "Gaussian", "um"),
                                      P_rad("R", "Wavefront curvature R at output", math.inf)],
@@ -793,11 +808,18 @@ def _stop(c, mode, **kw):
 register(ComponentType("iris", "Iris", "Beam manipulation & measurement", "full",
                        [P_len("clear", "Opening diameter", 5e-3)] + STOP_GEO, stop_fp, "iris",
                        lambda c: _stop(c, "aperture", clear=float(c.p("clear"))),
-                       "Rays outside the opening are blocked; Gaussian clipping estimated (centred).", "iris diaphragm aperture"))
+                       "Circular opening; blocks geometric rays and computes Gaussian transmission.", "iris diaphragm aperture"))
 register(ComponentType("aperture", "Aperture / slit", "Beam manipulation & measurement", "full",
                        [P_len("clear", "Opening width", 2e-3), P_choice("shape", "Shape", "Circular", ["Circular", "Slit (in-plane)"])] + STOP_GEO,
                        stop_fp, "aperture", lambda c: _stop(c, "aperture", clear=float(c.p("clear")), circular=c.p("shape") == "Circular"),
                        "Hard aperture.", "aperture slit stop"))
+register(ComponentType("slit", "Slit (adjustable width)", "Beam manipulation & measurement", "full",
+                       [P_len("clear", "Slit width", 100e-6,
+                              "Full width between the blades, measured in the table plane.", unit="um")] + STOP_GEO,
+                       stop_fp, "aperture",
+                       lambda c: _stop(c, "aperture", clear=float(c.p("clear")), circular=False),
+                       "Two blades limit the in-plane width; the opening is unbounded vertically.",
+                       "slit adjustable width iris aperture spectrometer entrance slit"))
 register(ComponentType("pinhole", "Pinhole", "Beam manipulation & measurement", "full",
                        [P_len("clear", "Pinhole diameter", 50e-6, unit="um")] + [P_len("outer", "Outer size", 0.0254, group="Geometry")],
                        stop_fp, "pinhole", lambda c: _stop(c, "aperture", clear=float(c.p("clear"))),
@@ -991,6 +1013,200 @@ register(ComponentType("bowtie_cavity", "Bow-tie cavity", "Advanced", "full",
                        is_cavity=True))
 
 
+# ---------------------------------------------------------------------------
+# folded standing-wave cavity (X / Z fold, e.g. a degenerate OPO)
+# ---------------------------------------------------------------------------
+
+FOLD_X, FOLD_Z = "X (arms cross)", "Z (arms parallel)"
+SIDE_POS, SIDE_NEG = "+y (left of the input beam)", "−y (right of the input beam)"
+
+
+def _fold_end_short(c_or_p, wl: float) -> bool:
+    """True if the short-wavelength end mirror closes the cavity at this wavelength."""
+    p = c_or_p.params if isinstance(c_or_p, Component) else c_or_p
+    return float(p.get("d_end_short", 0.0)) > 0 and wl < float(p.get("split_wavelength", 800e-9))
+
+
+def folded_geometry(p: dict) -> dict:
+    """Local geometry (metres, input beam along +x, IC HR surface at the origin)."""
+    d1, dc = float(p.get("d_in", 0.113)), float(p.get("d_curved", 0.117))
+    de, des = float(p.get("d_end", 0.129)), float(p.get("d_end_short", 0.0))
+    th = math.radians(float(p.get("aoi", 10.0)))
+    sgn = -1.0 if p.get("fold_side") == SIDE_NEG else 1.0
+    dir1 = sgn * (math.pi - 2.0 * th)
+    turn2 = (math.pi - 2.0 * th) * (sgn if p.get("fold") != FOLD_Z else -sgn)
+    dir2 = dir1 + turn2
+    u1, u2 = (math.cos(dir1), math.sin(dir1)), (math.cos(dir2), math.sin(dir2))
+    m1 = (d1, 0.0)
+    m2 = add(m1, mul(u1, dc))
+    g = {"IC": (0.0, 0.0), "M1": m1, "M2": m2, "E": add(m2, mul(u2, de)), "u_in": (1.0, 0.0), "u1": u1, "u2": u2,
+         "crystal": mul(add(m1, m2), 0.5)}
+    if des > 0:
+        g["E_short"] = add(m2, mul(u2, des))
+    return g
+
+
+def folded_resonator(c: Component, wavelength: float):
+    from ..physics.resonator import folded_cavity
+    short = _fold_end_short(c, wavelength)
+    n_x = float(c.p("crystal_n", 1.0)) if bool(c.p("crystal_index_in_mode", True)) else 1.0
+    return folded_cavity(float(c.p("d_in")), float(c.p("d_curved")),
+                         float(c.p("d_end_short") if short else c.p("d_end")), float(c.p("R_curved")),
+                         math.radians(float(c.p("aoi"))), wavelength, float(c.p("crystal_length", 0.0)), n_x,
+                         float(c.p("refl_in")), float(c.p("refl_curved")), float(c.p("refl_end")),
+                         float(c.p("extra_loss", 0.0)), c.name)
+
+
+def emitted_wavelengths(c: Component) -> list[float]:
+    out = []
+    for part in str(c.p("emit_wavelengths", "")).replace(";", ",").split(","):
+        part = part.strip()
+        if part:
+            try:
+                v = float(part) * 1e-9
+            except ValueError:
+                continue
+            if v > 0:
+                out.append(v)
+    return out
+
+
+def emitted_source_id(comp_id: str, wavelength: float) -> str:
+    return f"{comp_id}@{wavelength * 1e9:.6g}nm"
+
+
+def build_folded(c: Component) -> BuildOutput:
+    from ..physics.resonator import UnstableResonatorError, folded_output_q
+    g = folded_geometry(c.params)
+    ap = clear_ap(c)
+    r_in, r_cv, r_end = float(c.p("refl_in")), float(c.p("refl_curved")), float(c.p("refl_end"))
+    rot = c.rad
+    has_short = "E_short" in g
+    split = float(c.p("split_wavelength", 800e-9))
+
+    def mirror(key, nrm_local, R, refl, trans, label, role):
+        m = E.Mirror(c.id, W(c, *g[key]), rotate(unit(nrm_local), rot), ap, R, refl, trans, f"{c.name} {label}")
+        m.cavity_id = c.id
+        m.role = role
+        return m
+
+    ic = mirror("IC", (1.0, 0.0), math.inf, *_const_RT(r_in, 1.0 - r_in), "IC", "cavity_in")
+    m1 = mirror("M1", sub(g["u1"], g["u_in"]), float(c.p("R_curved")), *_const_RT(r_cv, 1.0 - r_cv), "M1",
+                "cavity_mirror")
+    m2 = mirror("M2", sub(g["u2"], g["u1"]), float(c.p("R_curved")), *_const_RT(r_cv, 1.0 - r_cv), "M2",
+                "cavity_mirror")
+
+    def end_rt(active_for_short: bool):
+        # active_for_short: this mirror reflects wavelengths below the split (short end mirror)
+        def refl(wl):
+            r = r_end if (not has_short or (wl < split) == active_for_short) else 0.0
+            return (r, r)
+
+        def trans(wl):
+            t = 1.0 - r_end if (not has_short or (wl < split) == active_for_short) else 1.0
+            return (t, t)
+        return refl, trans
+
+    back = mul(g["u2"], -1.0)
+    els = [ic, m1, m2, mirror("E", back, math.inf, *end_rt(False), "E", "cavity_out")]
+    if has_short:
+        els.append(mirror("E_short", back, math.inf, *end_rt(True), "E (short λ)", "cavity_out"))
+    Lc = float(c.p("crystal_length", 0.0))
+    if Lc > 0 and bool(c.p("crystal_index_in_mode", True)):
+        n_x = float(c.p("crystal_n", 1.0))
+        u, h = g["u1"], 0.5 * float(c.p("crystal_aperture", 2e-3))
+        nv = (-u[1], u[0])
+        ctr = g["crystal"]
+        loc = [add(add(ctr, mul(u, sx * 0.5 * Lc)), mul(nv, sy * h)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        sol = E.RefractiveSolid(c.id, W(c, *ctr), rotate(u, rot), 2 * h, lambda wl: n_x, False, c.name + " crystal")
+        pts = [W(c, *p) for p in loc]
+        for i in range(4):
+            sol.add_segment(pts[i], pts[(i + 1) % 4])
+        els.append(sol)
+    out = BuildOutput(els)
+    out.overlay["ring"] = [W(c, *g[k]) for k in ("IC", "M1", "M2", "E", "M2", "M1")]
+    if has_short:
+        out.overlay["ring_short"] = [W(c, *g[k]) for k in ("IC", "M1", "M2", "E_short", "M2", "M1")]
+        out.overlay["split_wl"] = split
+    if bool(c.p("emit", False)):
+        for wl in emitted_wavelengths(c):
+            try:
+                reso = folded_resonator(c, wl)
+                qt, qs = folded_output_q(reso, "t"), folded_output_q(reso, "s")
+            except (ValueError, UnstableResonatorError) as exc:
+                out.warnings.append(f"{c.name}: no eigenmode output at {wl * 1e9:.1f} nm ({exc})")
+                continue
+            key = "E_short" if _fold_end_short(c, wl) else "E"
+            d = rotate(g["u2"], rot)
+            eps = 1e-7  # start just outside the end-mirror surface
+            w0t, zt = waist_of(qt + eps, wl)
+            w0s, zs = waist_of(qs + eps, wl)
+            spec = GaussianSourceSpec(wl, w0t, w0s, zt, zs, 1.0, 1.0)
+            # one ray tree per source: each emitted beam gets its own source id "<cavity id>@<λ>nm"
+            # (Scene.get resolves it to the cavity component)
+            out.sources.append(E.Source(emitted_source_id(c.id, wl), add(W(c, *g[key]), mul(d, eps)), d, wl,
+                                        float(c.p("emit_power", 1.0)),
+                                        spec, (1 + 0j, 0j), [], f"{c.name} output {wl * 1e9:.0f} nm"))
+    return out
+
+
+def folded_fp(p):
+    g = folded_geometry(p)
+    pts = [g[k] for k in ("IC", "M1", "M2", "E")] + ([g["E_short"]] if "E_short" in g else [])
+    m = 0.012
+    return (min(x for x, _ in pts) - m, min(y for _, y in pts) - m, max(x for x, _ in pts) + m,
+            max(y for _, y in pts) + m)
+
+
+FOLDED_P = [
+    P_len("d_in", "Input coupler → curved mirror M1", 0.113, "Flat input coupler (IC) to the first curved mirror."),
+    P_len("d_curved", "Curved-mirror separation M1 → M2", 0.117),
+    P_len("d_end", "M2 → end mirror", 0.129, "Flat end mirror (output coupler)."),
+    P_len("d_end_short", "M2 → short-λ end mirror (0 = none)", 0.0,
+          "Optional dichroic end mirror for wavelengths below the split wavelength (e.g. the pump of an OPO). "
+          "The long end mirror is transparent below the split, the short one above it."),
+    P_wl("split_wavelength", "Split wavelength (short/long end mirror)", 800e-9),
+    P_rad("R_curved", "Curved mirror radius", 0.1, "R > 0 concave."),
+    P_ang("aoi", "Angle of incidence on M1/M2", 10.0, "Tangential R cos θ, sagittal R / cos θ."),
+    P_choice("fold", "Fold geometry", FOLD_X, [FOLD_X, FOLD_Z], "Drawing only: X and Z folds have the same ABCD model."),
+    P_choice("fold_side", "Fold side", SIDE_POS, [SIDE_POS, SIDE_NEG]),
+    P_len("crystal_length", "Crystal length (centred between M1 and M2)", 0.01, "0 = no crystal."),
+    P_f("crystal_n", "Crystal refractive index", 1.8),
+    P_bool("crystal_index_in_mode", "Crystal index in eigenmode and rays", True,
+           "Off: the crystal is treated as air (drawing only), e.g. to reproduce a model that ignores it."),
+    P_len("crystal_aperture", "Crystal aperture", 2e-3, group="Geometry"),
+    P_frac("refl_in", "Input coupler reflectivity", 0.98),
+    P_frac("refl_curved", "Curved mirror reflectivity", 0.9995),
+    P_frac("refl_end", "End mirror reflectivity", 0.98),
+    P_f("extra_loss", "Extra round-trip loss", 0.0),
+    P_wl("design_wavelength", "Analysis wavelength (if no beam)", 1064e-9),
+    P_bool("emit", "Emit eigenmode output beams", False,
+           "Place Gaussian beams equal to the cavity eigenmode at the end mirror (e.g. OPO signal/idler). "
+           "Frequency conversion and output power are NOT simulated."),
+    ParamDef("emit_wavelengths", "Output wavelengths [nm]", "text", "1064",
+             tooltip="Comma separated, e.g. '1178, 588'. Below the split wavelength the beam leaves at the "
+                     "short-λ end mirror."),
+    P_f("emit_power", "Output beam power (each)", 1.0),
+    DIAM(12.7e-3),
+]
+for _p in FOLDED_P:
+    if _p.key in ("refl_in", "refl_curved", "refl_end", "extra_loss", "design_wavelength"):
+        _p.group = "Resonator"
+    if _p.key.startswith("crystal"):
+        _p.group = "Crystal" if _p.key != "crystal_aperture" else "Geometry"
+    if _p.key.startswith("emit"):
+        _p.group = "Output"
+    if _p.key in ("fold", "fold_side"):
+        _p.group = "Geometry"
+register(ComponentType("folded_cavity", "Folded cavity / OPO (4 mirrors)", "Advanced", "full", FOLDED_P, folded_fp,
+                       "cavity_folded", build_folded,
+                       "Standing-wave X/Z fold: flat IC, two curved fold mirrors with an optional crystal, flat end "
+                       "mirror(s). Eigenmode, stability, FSR, finesse, mode matching; optional eigenmode output beams. "
+                       "Nonlinear conversion is not simulated.",
+                       "opo folded cavity x z standing wave resonator ppktp shg oscillator",
+                       lambda p: folded_geometry(p)["crystal"], is_cavity=True))
+
+
 def build_aom(c):
     G = float(c.p("rf_freq")) / float(c.p("v_acoustic"))
     eta = float(c.p("efficiency"))
@@ -1022,8 +1238,11 @@ def build_grating(c):
 
 
 register(ComponentType("grating", "Diffraction grating", "Advanced", "full",
-                       [P_f("grooves", "Grooves per mm", 1200.0), ParamDef("orders", "Orders m:efficiency", "text", "-1:0.8, 0:0.1"),
-                        P_choice("mode", "Type", "Reflective", ["Reflective", "Transmissive"])] + MIRROR_GEO,
+                       [P_f("grooves", "Grooves per mm", 1200.0),
+                        ParamDef("orders", "Orders m:efficiency", "text", "-1:0.8, 0:0.1",
+                                 tooltip="Positive orders add momentum along local +y. Rotating the grating by 180° reverses this direction."),
+                        P_choice("mode", "Type", "Reflective", ["Reflective", "Transmissive"],
+                                 "Transmissive orders leave on the far side of the grating. Reflective orders leave on the input side.")] + MIRROR_GEO,
                        mirror_fp, "grating", build_grating, "Grating equation directions + entered efficiencies; anamorphic ABCD.",
                        "grating diffraction ruled holographic", mirror_mount_off))
 

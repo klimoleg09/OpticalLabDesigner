@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDoub
 
 from ..catalog import parts as P
 from ..catalog.paraxial import efl_bfl
-from ..model.component import make_component
+from ..model.component import REGISTRY, make_component
 from ..model.components import lens_surfaces
 from .canvas import MIME_PART
 from .symbols import Style, item_rect, paint_component
@@ -295,9 +295,10 @@ def _material_label(p: P.Part) -> str:
 
 
 class CatalogPanel(QWidget):
-    def __init__(self, win: "MainWindow"):
+    def __init__(self, win: "MainWindow", *, lens_picker=None):
         super().__init__()
         self.win = win
+        self.lens_picker = lens_picker
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 6)
         lay.setSpacing(6)
@@ -317,6 +318,11 @@ class CatalogPanel(QWidget):
         self.btn_filters.toggled.connect(lambda v: self.filters.setVisible(v))
         top.addWidget(self.btn_filters)
         lay.addLayout(top)
+        self.vendor = QComboBox()
+        self.vendor.addItem("All manufacturers", None)
+        for vendor in ("Thorlabs", "Hamamatsu"):
+            self.vendor.addItem(vendor, vendor)
+        lay.addWidget(self.vendor)
         # ---- filters
         self.filters = QFrame()
         self.filters.setProperty("role", "card")
@@ -324,7 +330,7 @@ class CatalogPanel(QWidget):
         g.setContentsMargins(8, 6, 8, 6)
         g.setHorizontalSpacing(6)
         g.setVerticalSpacing(4)
-        parts = P.search("", None)
+        parts = P.all_parts()
         self.family = QComboBox()
         self.family.addItem("All types", None)
         for k, v in P.FAMILY_NAMES.items():
@@ -380,7 +386,7 @@ class CatalogPanel(QWidget):
         self.btn_reset.setProperty("role", "flat")
         self.btn_reset.clicked.connect(self.reset_filters)
         g.addWidget(self.btn_reset, 4, 2, 1, 2, Qt.AlignRight)
-        for w in (self.family, self.diameter, self.material, self.coating, self.sign):
+        for w in (self.vendor, self.family, self.diameter, self.material, self.coating, self.sign):
             w.currentIndexChanged.connect(self.refresh)
             # long coating / glass names elide instead of widening the sidebar
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -398,6 +404,8 @@ class CatalogPanel(QWidget):
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         self.tree = PartTree()
+        if lens_picker is not None:
+            self.tree.setDragEnabled(False)
         self.tree.setIconSize(QSize(36, 36))
         self.tree.currentItemChanged.connect(lambda *_: self.show_details())
         self.tree.itemDoubleClicked.connect(lambda *_: self.insert_current())
@@ -412,9 +420,11 @@ class CatalogPanel(QWidget):
         dl.addWidget(self.preview)
         acts = QHBoxLayout()
         acts.setSpacing(4)
-        self.btn_insert = QPushButton("Insert")
+        self.btn_insert = QPushButton("Replace lens" if lens_picker is not None else "Insert")
         self.btn_insert.setProperty("role", "primary")
-        self.btn_insert.setToolTip("Insert at the centre of the view (Enter), or drag the part onto the table")
+        self.btn_insert.setToolTip("Use the selected lens at the current optical reference point"
+                                   if lens_picker is not None
+                                   else "Insert at the centre of the view (Enter), or drag the part onto the table")
         self.btn_insert.clicked.connect(self.insert_current)
         acts.addWidget(self.btn_insert)
         self.btn_fav = QToolButton()
@@ -443,7 +453,7 @@ class CatalogPanel(QWidget):
         split.addWidget(det)
         split.setSizes([300, 360])
         lay.addWidget(split, 1)
-        src = QLabel("Data: Thorlabs product tables (retrieved 2026-12-12), values as published. "
+        src = QLabel("Data: Thorlabs and Hamamatsu product tables. "
                      "Check the product page for current specifications.")
         src.setWordWrap(True)
         src.setProperty("role", "tertiary")
@@ -480,7 +490,7 @@ class CatalogPanel(QWidget):
         return P.find(it.data(0, Qt.UserRole)) if it is not None else None
 
     def reset_filters(self):
-        for w in (self.family, self.diameter, self.material, self.coating, self.sign):
+        for w in (self.vendor, self.family, self.diameter, self.material, self.coating, self.sign):
             w.blockSignals(True)
             w.setCurrentIndex(0)
             w.blockSignals(False)
@@ -491,12 +501,15 @@ class CatalogPanel(QWidget):
         self.refresh()
 
     def _filtered(self) -> list[P.Part]:
-        res = P.search(self.search.text(), self.family.currentData())
+        res = P.search(self.search.text(), self.family.currentData(), limit=len(P.all_parts()) + 1,
+                       vendor=self.vendor.currentData())
         d, mat, coat, sign = (self.diameter.currentData(), self.material.currentData(), self.coating.currentData(),
                               self.sign.currentData())
         fmin, fmax, wl = self.f_min.value(), self.f_max.value(), self.wavelength.value()
         out = []
         for p in res:
+            if self.lens_picker is not None and not is_catalogue_lens(p):
+                continue
             s = p.specs
             f = s.get("f") if isinstance(s.get("f"), (int, float)) else None
             if d is not None and not (isinstance(s.get("diameter"), (int, float)) and abs(s["diameter"] * 1e3 - d) < 0.05):
@@ -517,7 +530,8 @@ class CatalogPanel(QWidget):
         return out
 
     def active_filter_count(self) -> int:
-        n = sum(1 for w in (self.family, self.diameter, self.material, self.coating, self.sign) if w.currentIndex() > 0)
+        n = sum(1 for w in (self.vendor, self.family, self.diameter, self.material, self.coating, self.sign)
+                if w.currentIndex() > 0)
         return n + sum(1 for w in (self.f_min, self.f_max, self.wavelength) if w.value() > 0)
 
     def refresh(self):
@@ -556,10 +570,7 @@ class CatalogPanel(QWidget):
             self.tree.setCurrentItem(self.tree.topLevelItem(idx))
         else:
             self.preview.set_part(None)
-            self.details.setHtml("<p>No part found. The catalogue holds Thorlabs spherical singlets (N-BK7, "
-                                 "UV fused silica), achromatic doublets (-A, -B, -C), concave mirrors and flat "
-                                 "broadband dielectric / protected silver mirrors. Try fewer words or reset the "
-                                 "filters.</p>")
+            self.details.setHtml("<p>No part found. Try fewer words or reset the filters.</p>")
             self.btn_insert.setEnabled(False)
 
     def select_part(self, part_no: str):
@@ -569,6 +580,7 @@ class CatalogPanel(QWidget):
                 self.tree.setCurrentItem(it)
                 self.tree.scrollToItem(it)
                 return True
+        self.reset_filters()
         self.search.setText(part_no)
         return self.current_part() is not None and self.current_part().part_no == part_no
 
@@ -613,7 +625,11 @@ class CatalogPanel(QWidget):
         self.tree.setCurrentItem(it)
         p = self.current_part()
         m = QMenu(self)
-        m.addAction("Insert", self.insert_current)
+        m.addAction(self.btn_insert.text(), self.insert_current)
+        if self.lens_picker is None and is_catalogue_lens(p):
+            selection = self.win.selected_components()
+            if len(selection) == 1 and selection[0].ctype.category == "Lenses":
+                m.addAction("Replace selected lens", lambda: self.win.replace_lens_from_catalogue(selection[0].id, p))
         m.addAction("Remove from favourites" if p.part_no in self.win.favorite_parts else "Add to favourites",
                     self.toggle_favorite)
         m.addAction("Copy part number", self.copy_part_no)
@@ -624,4 +640,12 @@ class CatalogPanel(QWidget):
         p = self.current_part()
         if p is None:
             return
-        self.win.add_catalog_part(p.part_no, None)
+        if self.lens_picker is None:
+            self.win.add_catalog_part(p.part_no, None)
+        elif is_catalogue_lens(p):
+            self.lens_picker(p)
+
+
+def is_catalogue_lens(part):
+    tid, _ = part.component()
+    return REGISTRY[tid].category == "Lenses"

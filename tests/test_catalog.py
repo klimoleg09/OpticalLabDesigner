@@ -29,11 +29,24 @@ def test_catalogue_loads_with_unique_part_numbers():
     nums = [p.part_no for p in parts]
     assert len(nums) == len(set(nums))
     for p in parts:
+        if p.vendor != "Thorlabs":
+            continue
         assert p.url == f"https://www.thorlabs.com/item/{p.part_no}"
         assert p.source_url.startswith("https://www.thorlabs.com/")
         tid, prm = p.component()
         assert tid in ("catalog_lens", "concave_mirror", "dielectric_mirror", "metallic_mirror")
         assert prm["diameter"] > 0
+
+
+def test_hamamatsu_models_are_searchable_and_insertable():
+    parts = search("", vendor="Hamamatsu")
+    assert len(parts) == 7
+    for part in parts:
+        assert part.url.startswith("https://www.hamamatsu.com/")
+        tid, params = part.component()
+        assert make_component(tid, **params).ctype is not None
+    assert [part.part_no for part in search("1178 nm", vendor="Hamamatsu")] == ["C11482GA"]
+    assert search("C12880MA", vendor="Thorlabs") == []
 
 
 def test_glass_dispersion_reproduces_catalogue_nd():
@@ -194,3 +207,23 @@ def test_mirror_part_reflects_with_published_values():
     assert seg.d[1] == pytest.approx(1.0, abs=1e-9)
     assert seg.power == pytest.approx(0.99, rel=1e-12)
     assert not any("outside" in x for x in res.warnings)
+
+
+def test_fibre_collimator_emits_at_lens_plane():
+    import math
+    import pytest
+    from optlab.model.component import make_component
+    from optlab.model.scene import Scene
+    from optlab.model.simulation import simulate
+
+    scene = Scene()
+    wavelength, mfd, f = 1178e-9, 8e-6, 0.011
+    component = scene.add(make_component("fiber_collimator", 0.2, 0.3, 90,
+                                         wavelength=wavelength, mfd=mfd, focal_length=f))
+    source, = simulate(scene).sources
+    assert source.comp_id == component.id
+    assert source.origin == pytest.approx((0.2, 0.3))
+    assert source.direction == pytest.approx((0, 1))
+    state = source.gaussian.state(1.0)
+    q_in = complex(f, math.pi * (mfd / 2)**2 / wavelength)
+    assert state.qt == pytest.approx(1 / (1 / q_in - 1 / f))

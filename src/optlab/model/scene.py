@@ -139,10 +139,15 @@ class SimSettings:
     min_relative_power: float = 1e-6
     show_cavity_modes: bool = True
     show_radius_labels: bool = False
+    useful_beams_only: bool = False    # idealisation: drop back-reflected beams that reach no detector
+    hide_return_beams: bool = False    # display filter; keep the full trace for analysis
+    fiber_angle_loss: bool = False
+    aperture_power_loss: bool = True
 
 
 @dataclass
 class ViewSettings:
+    smooth_navigation: bool = True
     cx: float = 0.6
     cy: float = 0.45
     scale: float = 0.8          # pixels per mm
@@ -184,7 +189,11 @@ class Scene:
         return c
 
     def get(self, cid: str) -> Component | None:
-        return self.components.get(cid)
+        c = self.components.get(cid)
+        if c is None and cid and "@" in cid:
+            # sub-source of a component, e.g. an output beam of a folded cavity: "<component id>@<λ>nm"
+            c = self.components.get(cid.split("@", 1)[0])
+        return c
 
     def layer(self, lid: str) -> Layer | None:
         for l in self.layers:
